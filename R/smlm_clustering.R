@@ -1390,8 +1390,11 @@ apply_clustering_pipeline <- function(df, settings) {
 
   # ── Secondary clustering (structure) ──────────────────────────────────────
   if (isTRUE(s$enable_cluster2)) {
-    eps2    <- s$eps2
-    minpts2 <- s$minpts2
+    # The file's own eps / minPts when Auto-detect set them (matched on the
+    # file's .dataset_tag), else the shared values. See R/smlm_cluster2_auto.R.
+    c2p     <- cluster2_params_for(s, df)
+    eps2    <- c2p$eps2
+    minpts2 <- c2p$minpts2
     use_primary <- isTRUE(s$enable_clustering) && "cluster" %in% names(df)
 
     # eps2 is SHARED across channels: it is set by the biology (how far apart

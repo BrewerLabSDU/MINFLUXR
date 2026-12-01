@@ -97,12 +97,14 @@
 ##   26_precision_cloud.R               panel: precision cloud and sample stability
 ##   27_fiducial_qc.R                   panel: fiducial scan and exclusion
 ##   28_crowding_size_nn.R              panels: crowding versus detection time, NN versus cluster size
-##   29_cluster_viewer.R                panel: cluster viewer and shape fit (exploratory)
+##   29_cluster_viewer.R                panel: Single Cluster Analysis
 ##   30_radius_gyration.R               panel: radius of gyration
 ##   31_ripley_pcf.R                    panels: Ripley L and pair correlation g(r)
 ##   32_hotspots.R                      panel: hotspots (local density enhancement)
 ##   33_panel_grid.R                    figure grid
 ##   34_two_colour.R                    panels: two-colour statistics
+##   35_hollowness.R                    panel: hollow or filled (radial test)
+##   36_cluster2_autodetect.R           Median Clustering: Auto-detect eps / minPts per file
 ##
 ##   The statistics themselves (Ripley L/L12, PCF, KDE co-localization, RoG,
 ##   batch NN, clustering) live in R/smlm_*.R; the parts wire them to inputs

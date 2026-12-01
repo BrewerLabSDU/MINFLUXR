@@ -171,6 +171,32 @@ sits near 0.6σ.
   each channel is clustered separately and IDs are offset by a running maximum.
 - **eps tuning:** an optional **kNN-distance plot** (sorted distance to the k-th neighbour) exposes the
   density "knee" that `eps2` should sit at. This diagnostic belongs to *this* tier only.
+- **Auto-detect eps and minPts** (`cluster2_autodetect`, `R/smlm_cluster2_auto.R`; DBSCAN only): the
+  calibration of the hotspot panel's Largest focus (§I-A.3b) applied to the Median Clustering units of one
+  file. Random patterns: the file's unit count placed uniformly in the field of view the data covers (the
+  range of the filtered localizations on each axis), 10 per channel, reused for every candidate. For each
+  minPts in {4, 5, 6, 8, 10, 12, 15, 20, 25}, eps is the largest value at which at most 5% of random units
+  are grouped (log-scale bisection to 2%; with several channels the smallest channel eps). The suggestion
+  is the minPts that finds the most real groups bigger than the 95th percentile of the largest random
+  group, the smaller minPts on a tie. The grouping uses the user's other membership refinements, so the
+  calibration sees what the clustering does.
+  - *Why groups beyond chance, and not units grouped.* Every candidate holds random grouping at 5%, but
+    a larger minPts comes with a larger eps, which attaches background to real groups as border points
+    and merges neighbouring groups. On simulated Gaussian clusters in uniform background (5 scenarios,
+    0 to 30 clusters of 12 to 60 members, 300 to 3000 background units), background grouped rose from 5%
+    at minPts 4 to 49% at minPts 25 with every real member recovered throughout, so a units-grouped score
+    always chose the largest minPts. The groups-beyond-chance count chose minPts 4 in every scenario and
+    found 14/15, 16/15, 29/30 and 10/10 groups, and none without clusters.
+  - *Per-file values.* Applied suggestions are stored per file in the `cluster2_per_file` setting (JSON:
+    file, `.dataset_tag`, eps2, minpts2), and `apply_clustering_pipeline` resolves a file's own pair from
+    its tag (`cluster2_params_for`); files without an entry use the shared eps2 / minpts2. The setting is
+    saved with the settings file and matched back to files by name on load. The visible eps and minPts
+    fields show the values the active file is clustered with and edit them where they live: the file's
+    own entry when it has one, else the shared `eps2` / `minpts2` (held in hidden inputs).
+  - ⚠ Per-file values equalise the false-grouping rate, so cluster size and shape are measured at a
+    different eps in each file. For comparisons of size or shape between files, use one shared eps.
+    The uniform null treats units as independent; repeated blinks of one molecule (trace IDs without
+    de-blinking) or several dyes per label make real data look clustered at small scales.
 - **Density field:** `compute_spatial_density()` uses `dbscan::frNN(pts, eps = r)` to count neighbours
   within radius `r` per point (fixed-radius local density used for colouring and the acquisition
   structure/background split).
@@ -532,7 +558,16 @@ It is a visualization.
   coarse grid, so the field is not in localizations/nm³. Use the Ripley/PCF panels for density
   statistics.
 
-### I-A.7 Cluster shape fitting (3D viewer) [Part II §6.5]
+### I-A.7 Single Cluster Analysis and shape fitting [Part II §6.5]
+Panel "Single Cluster Analysis" (`server/smlm/29_cluster_viewer.R`) inspects one Median Cluster at a
+time: xy/xz/yz projections in coordinates relative to the chosen centre (the centre is the origin,
+the two unselected centres are drawn as open markers), with dashed rings evenly spaced at a whole
+number of radial bins (at most six rings), a 3D view and a PCA view about the same centre; points as the analysis unit, trace-ID medians or
+localizations, with nearby units outside the cluster in grey. Below the view: counts per shell from the
+centre (§I-A.7b, single-cluster histogram) and the within-cluster nearest-neighbour histogram of the
+analysis unit, with the de-blink merge distance marked as the floor below which two molecules cannot
+be resolved. The centre is selectable (sphere fit, centroid, geometric median); the references follow
+the chosen centre. Optional shape fitting:
 - **Dictionary:** sphere, ellipsoid, helix, ring, arc. Each is fit by **orthogonal-distance MLE**
   (minimise Σ of squared point-to-surface distances). The ellipsoid projection solves the exact
   nearest-point KKT condition by vectorised Newton iteration in the PCA frame
@@ -577,6 +612,61 @@ It is a visualization.
   weighted fits across such files.
 - ⚠ **No parameter uncertainty.** Each shape parameter is a single point estimate with no error bar, so
   quote it as a description of the structure.
+
+### I-A.7b Hollow or filled: radial test of Median Clusters [Part II §6.5b]
+Asks whether the members of round Median Clusters sit on a shell around an empty centre or fill
+the volume, and pools the answer over clusters. Code: `R/smlm_hollow.R`; panel "Hollow or Filled".
+- **Members:** one median point per de-blinked molecule (per trace ID when de-blinking is off),
+  Median-Cluster noise excluded; clusters below *Min members* are not tested.
+- **Centre:** algebraic sphere fit (Kåsa 1976), the linear least-squares solution of
+  ‖x‖² = 2c·x + k; a circle fit on 2-D data. Groups the fit cannot solve fall back to the geometric
+  median. The summed distance to points on a sphere is nearly flat near its centre (mean distance
+  R + δ²/3R), so a geometric median or mean wanders by tens of nm on a sparsely sampled shell and smears
+  it into a thick band; the sphere fit pins a shell's centre to within a few nm.
+- **Statistic:** h = mean(r) / sd(r) of the member radii. A uniformly filled ball gives h ≈ 3.87 in
+  3-D; a thin shell gives h ≈ R / (radial blur).
+- **Reference objects (forward model, `hollow_simulate_batch`):** targets uniform in a ball or on a
+  sphere → one label offset per target (isotropic, half-normal with mean = linker length) → dyes per
+  target (Poisson) with Gaussian dye spread → 1 + Poisson(λ) traces per dye → trace centroid noise
+  (per-axis localization spread / √locs per trace, measured from the file) → complete-linkage de-blink
+  merge at the file's per-channel threshold and axis weights → Median Clustering with the session's
+  settings, keeping each object's largest cluster → the same centre fit and statistic. On 2-D data
+  z is zeroed after all displacements (a projection).
+- **Matching (approximate Bayesian computation):** for each cluster and each reference, objects are
+  proposed around a target count n/ρ (ρ = members per target, from a pilot run) and a radius R₀ solving
+  rms² = c·R₀² + blur² (c = 3/5 ball, 1 shell; 1/2 and 2/3 projected), and accepted when member count is
+  within max(1, 10 %) and RMS radius within 10 % of the cluster's. Accepted log h values are regression
+  adjusted to the cluster's exact count and radius (Beaumont, Zhang & Balding 2002). Fewer than 40
+  accepted after a second, larger round leaves the cluster's ranks empty.
+- **Per-cluster outputs:** `rank_ball` = P(null h < h_obs) against the filled reference (near 1 = more
+  hollow than filled); `rank_shell` against the thin shell (near 0 = fuller than a shell); `sep_auc` =
+  AUC of shell against ball h at this cluster's size and label (0.5 = the references are
+  indistinguishable); `null_kept` = median share of a matched reference object surviving Median
+  Clustering (well below 1 = objects of this size are split, so the cluster may be a fragment);
+  `asph_flag` = asphericity (Rudnick & Gaspari 1986, gyration tensor about the member mean) above the
+  95th percentile of the matched filled objects, an N-aware "not round" flag.
+- **Pooling (`hollow_pooled`):** under a reference the ranks are uniform. The mean rank over K clusters
+  is z-tested with SE = √(max(s², 1/12)/K), s² the observed rank variance; matched-reference ranks are
+  slightly overdispersed, and the floor keeps the test no more liberal than uniform theory. One-sided z
+  tests give p (hollower than filled) and p (fuller than a
+  shell). Reading: only the filled reference rejected → consistent with a shell; only the shell
+  rejected → consistent with filled; both → between the two (thick or partial shell, or a mix);
+  neither → the data cannot separate them.
+- **Radial profile (`hollow_radial_curves`):** per cluster, the fraction of members within r, with r
+  scaled by the cluster's RMS radius; averaged over clusters with equal weight. The 95 % bands come
+  from drawing one matched reference object per cluster, 200 times.
+- **Radial histograms (`hollow_radial_hist`):** members per distance bin in nm from the cluster's
+  centre. The Hollow or Filled panel draws one step curve per cluster of the chosen dataset. Single
+  Cluster Analysis draws one cluster with the filled and shell references simulated for it on the spot
+  (the same `hollow_test`, one cluster, seeded): each matched object's radii are rescaled by the
+  cluster's RMS radius, binned, scaled to the cluster's member count, and summarised as the mean
+  expected count per bin with a 2.5-97.5 % band. A filled ball also peaks toward its edge (pdf
+  3r²/R³), so a single histogram is read against these references.
+- **Shared settings (`hollow_null_params`):** both panels take the reference-model settings (unit,
+  per-channel de-blink threshold, axis weights, real-z flag, trace-centroid precision, Median
+  Clustering arguments) from the same function, so they simulate identically.
+- **Seeded:** a fixed seed (global RNG stream restored afterwards), so Run gives the same ranks twice.
+- Simulated calibration and power: `tests/validation/hollow_calibration.R`.
 
 ### I-A.8 Ground-truth position/count estimator [Part II §6.6]
 `estimate_gt_from_labeling(df, preset, eff)` is a **labelling-model inverse** (`R/smlm_gt.R`):
@@ -1609,6 +1699,26 @@ the labelling and blinking geometry (§6.0).
   - RMSD always favours the most flexible model; rank by AICc.
   - Shape parameters are point estimates with no error bar (§I-A.7).
 
+### 6.5b Hollow or filled (radial test)
+- **Established basis:** algebraic circle/sphere fit (Kåsa 1976); approximate Bayesian computation
+  with regression adjustment (Beaumont, Zhang & Balding 2002); gyration-tensor asphericity (Rudnick &
+  Gaspari 1986). Radial distributions around a fitted centre are a common read-out for hollow
+  assemblies in SMLM.
+- **MINFLUXR's adaptation (tool-original):** the reference objects are simulated through the app's own
+  labelling, blinking, de-blink merge and Median Clustering, so the merge's minimum spacing, label blur
+  and edge trimming enter the reference instead of the reading (§I-A.7b).
+- ⚠ **Assumptions to check:**
+  - Two references only: a uniformly filled ball and a thin, complete, spherical shell. Thick, partial
+    or ellipsoidal shells land between them; the panel reports this as "between", which is not evidence
+    for a mixture.
+  - The label preset must match the experiment. Power follows the number of independent targets, so a
+    label with many dyes per target inflates the member count without adding information, and a shell
+    smaller than about three linker lengths cannot be told from a filled object.
+  - Clusters must be whole structures. If Median Clustering splits structures (`null_kept` well below
+    1), the clusters are fragments and the test does not describe the structure.
+  - The pooled z test treats clusters as independent and as one population; pool only clusters of one
+    kind, and read the `sep_auc` column before interpreting a non-significant result.
+
 ### 6.6 Ground-truth position/count estimate & structure size
 - **Established basis:** contour via minimum spanning tree (Prim 1957); anisotropy coefficients as in
   §6.3.
@@ -1669,6 +1779,7 @@ the labelling and blinking geometry (§6.0).
 | Fiducial / contaminant scan | physical basis only | tool-original; report-only by default | misses dim, short-lived fiducials (§6.8) |
 | KDE + Pearson co-loc | Silverman 1986; Dunn 2011 (the Costes 2004 algorithm is a different method, §6.4) | bandwidth sweep; random-shift p-value | bandwidth; p-value needs footprint on |
 | Shape fitting | Akaike 1974; Schwarz 1978; Hurvich & Tsai 1989; Pearson 1901; Weiszfeld 1937 (centre) | tool-original shape dictionary | true shape may be absent; approximate likelihood |
+| Hollow or filled (radial test) | Kåsa 1976; Beaumont 2002; Rudnick & Gaspari 1986 | references simulated through the app's labelling, merge and clustering | two references only; label preset; whole structures (§6.5b) |
 | GT estimate & structure size | Prim 1957 | tool-original labelling-model inverse | labelling preset must match the experiment |
 | Detection-time / crowding / NN-vs-size | Cleveland 1979; Barber 1996 | tool-original diagnostics | correlational; KS gap is an effect size; DBSCAN censoring |
 
@@ -1747,6 +1858,8 @@ the labelling and blinking geometry (§6.0).
 65. Thompson HR (1956). *Distribution of distance to nth neighbour in a population of randomly distributed individuals.* Ecology 37(2):391–394. doi:10.2307/1933159
 66. Loftsgaarden DO, Quesenberry CP (1965). *A nonparametric estimate of a multivariate density function.* Ann. Math. Stat. 36(3):1049–1051. doi:10.1214/aoms/1177700079 *(k-NN density, hotspot enhancement)*
 67. Fisher RA, Thornton HG, Mackenzie WA (1922). *The accuracy of the plating method of estimating the density of bacterial populations.* Ann. Appl. Biol. 9(3–4):325–359. doi:10.1111/j.1744-7348.1922.tb05962.x *(index of dispersion)*
+68. Kåsa I (1976). *A circle fitting procedure and its error analysis.* IEEE Trans. Instrum. Meas. IM-25(1):8–14. doi:10.1109/TIM.1976.6312298 *(algebraic circle/sphere fit, hollow-or-filled centre)*
+69. Beaumont MA, Zhang W, Balding DJ (2002). *Approximate Bayesian computation in population genetics.* Genetics 162(4):2025–2035. doi:10.1093/genetics/162.4.2025 *(ABC matching and regression adjustment, hollow-or-filled null)*
 
 **Reviews**
 22. Saxton MJ, Jacobson K (1997). *Single-Particle Tracking: Applications to Membrane Dynamics.* Annu. Rev. Biophys. Biomol. Struct. 26:373–399. doi:10.1146/annurev.biophys.26.1.373

@@ -108,7 +108,9 @@ test_that("a saved settings file restores every setting in a new session", {
               vote_frac = 0.4, enable_cluster2 = TRUE, cluster2_method = "hdbscan",
               cluster2_prune = TRUE, cluster2_prune_tol = 2.5, cluster2_min_members = 3,
               minpts2 = 9, eps2 = 150, dens_norm_unit = "tid", cluster_group_scope = "only:1",
-              trim_outliers = TRUE, trim_k = 5, z_scale = 0.8, efo_range = c(0, 1e9))
+              trim_outliers = TRUE, trim_k = 5, z_scale = 0.8, efo_range = c(0, 1e9),
+              cluster2_per_file = cluster2_per_file_json(data.frame(
+                file = "f1", tag = "t1", eps2 = 120, minpts2 = 6L, stringsAsFactors = FALSE)))
   path <- tempfile(fileext = ".json"); on.exit(unlink(path), add = TRUE)
 
   shiny::testServer(smlm_server, {
@@ -121,7 +123,8 @@ test_that("a saved settings file restores every setting in a new session", {
   expect_setequal(names(saved$smlm_settings), names(SMLM_SETTINGS_SPEC))
 
   rec <- new.env()
-  spies <- c("updateCheckboxInput", "updateNumericInput", "updateRadioButtons", "updateSelectInput")
+  spies <- c("updateCheckboxInput", "updateNumericInput", "updateRadioButtons", "updateSelectInput",
+             "updateTextInput")
   for (f in spies) assign(f, local({ fn <- f; function(session, inputId, ...) {
     a <- list(...); assign(inputId, a$value %||% a$selected, envir = rec); invisible(NULL) } }),
     envir = globalenv())
@@ -139,7 +142,7 @@ test_that("a saved settings file restores every setting in a new session", {
   got <- as.list(rec)
   for (id in setdiff(names(inp), "efo_range"))
     expect_equal(got[[id]], inp[[id]], info = id)
-  # every setting the plan restores through a checkbox/numeric/radio/select arrived
+  # every setting the plan restores through a checkbox/numeric/radio/select/text arrived
   plan_ids <- setdiff(names(SMLM_SETTINGS_SPEC), .SETTINGS_FILTER_IDS <- c(
     "efo_range", "cfr_range", "dcr_range", "eco_range", "tim_range", "dwell_range",
     "fluo_range", "tid_length_range", "sd_min_locs", "trim_outliers", "trim_k",

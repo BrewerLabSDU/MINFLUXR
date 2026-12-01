@@ -607,16 +607,53 @@ smlm_ui <- fluidPage(
                      choices = c("DBSCAN" = "dbscan", "HDBSCAN" = "hdbscan", "OPTICS (Xi)" = "optics"),
                      selected = SMLM_DEFAULTS$cluster2_method, inline = TRUE),
         helpText("DBSCAN: fixed radius (eps). HDBSCAN: adaptive, MinPts only (= min cluster size). OPTICS (Xi): adaptive density, keeps small structures; tuned by Xi."),
+        # The visible eps / minPts fields show the values the ACTIVE file is
+        # clustered with: its own (Auto-detect) values when it has them, else the
+        # shared ones. The shared settings are the hidden eps2 / minpts2 below
+        # (server/smlm/36_cluster2_autodetect.R keeps the two in step).
         conditionalPanel(
           condition = "input.cluster2_method == 'dbscan'",
-          numericInput("eps2", "DBSCAN Epsilon (nm)", value = SMLM_DEFAULTS$eps2, min = 3)
+          numericInput("eps2_view", "DBSCAN Epsilon (nm)", value = SMLM_DEFAULTS$eps2, min = 3)
         ),
         conditionalPanel(
           condition = "input.cluster2_method == 'optics'",
           numericInput("cluster2_xi", "OPTICS Xi (steepness, 0-1; lower = more/smaller clusters)", value = SMLM_DEFAULTS$cluster2_xi, min = 0.001, max = 0.5, step = 0.005)
         ),
-        numericInput("minpts2", "MinPts (all methods)", value = SMLM_DEFAULTS$minpts2, min = 1),
+        numericInput("minpts2_view", "MinPts (all methods)", value = SMLM_DEFAULTS$minpts2, min = 1),
         helpText("Tip: set MinPts near the smallest number of TIDs you'd call a real structure."),
+        # Per-file eps / minPts from Auto-detect, as JSON. Hidden: it is a setting
+        # (saved, restored and part of the cache key), edited only by the buttons.
+        # The shared eps / minPts settings (saved, restored, used by every file
+        # without its own values) are hidden too; the fields above edit them.
+        tags$div(style = "display:none;",
+                 textInput("cluster2_per_file", NULL, value = SMLM_DEFAULTS$cluster2_per_file),
+                 numericInput("eps2", NULL, value = SMLM_DEFAULTS$eps2, min = 3),
+                 numericInput("minpts2", NULL, value = SMLM_DEFAULTS$minpts2, min = 1)),
+        uiOutput("c2auto_note"),
+        conditionalPanel(
+          condition = "input.cluster2_method == 'dbscan'",
+          tags$details(
+            tags$summary(tags$b("Auto-detect eps and minPts")),
+            helpText("Suggests eps and minPts for each file from its own density. For each candidate minPts, eps is the largest at which the same number of units placed at random in the file's field of view would be grouped at most the set fraction of the time. The suggestion is the minPts that finds the most groups bigger than the largest group random placement produces."),
+            .detail("The same calibration as Largest focus in the Hotspots panel. The units are the ones Median Clustering groups: de-blinked molecules, or trace IDs when de-blinking is off. ",
+                    "The field of view is the range of the filtered localizations on each axis. ",
+                    "Each file gets its own values, fitted to its density, so the chance of grouping random units is the same in every file. Cluster sizes and shapes are then measured at a different eps in each file; compare files at one shared eps when size or shape is the question. ",
+                    "Per-file minPts also applies to HDBSCAN and OPTICS; per-file eps only to DBSCAN."),
+            radioButtons("c2auto_scope", NULL,
+                         choices = c("Active file" = "active", "All loaded files" = "all"),
+                         selected = "active", inline = TRUE),
+            numericInput("c2auto_target", "Random units grouped at most (%)", value = 5,
+                         min = 0.1, max = 50, step = 1),
+            actionButton("c2auto_run", "Auto-detect", icon = icon("magic"), class = "btn-sm"),
+            tags$div(style = "margin-top:6px; font-size:0.85em; overflow-x:auto;",
+                     tableOutput("c2auto_table")),
+            actionButton("c2auto_apply", "Apply to these files", class = "btn-sm btn-primary"),
+            tags$details(style = "margin-top:6px;",
+              tags$summary("minPts scan"),
+              selectInput("c2auto_scan_file", NULL, choices = character(0)),
+              tags$div(style = "font-size:0.85em; overflow-x:auto;", tableOutput("c2auto_scan")))
+          )
+        ),
         # -- local-density prefilter (drop scattered background TIDs) --
         checkboxInput("cluster2_prefilter", "Density prefilter (drop sparse background TIDs first)", value = SMLM_DEFAULTS$cluster2_prefilter),
         conditionalPanel(
@@ -2241,20 +2278,20 @@ smlm_ui <- fluidPage(
 
       tags$hr(),
 
-      # -- Cluster Viewer (2D / 3D + shape fit) ------------------------------
+      # -- Single Cluster Analysis (formerly Cluster Viewer) ------------------
+      # One Median Cluster at a time. The panels above and below describe all
+      # clusters at once; this one inspects a single structure. Input ids keep
+      # the viewer_* prefix so saved settings and tests stay valid.
       fluidRow(
         column(3,
-          h4("Cluster Viewer and Shape Fitting"),
+          h4("Single Cluster Analysis"),
           .method_box(
-            HTML("Orthogonal-distance maximum-likelihood fits ranked by <b>AICc</b> (Hurvich &amp; Tsai 1989), <b>AIC</b> (Akaike 1974) or <b>BIC</b> (Schwarz 1978); the 2D view is a PCA projection (Pearson 1901). The shape dictionary is tool-original."),
-            HTML("Fits run on de-blinked centroids, so a long trace cannot pull the fit, and optionally weight each trace by its photon count. AICc blanks out when a cluster has too few points for a shape."),
-            HTML("The dictionary (sphere, ellipsoid, helix, ring, arc) is imposed, and the ranking always names a winner, even when the true shape is absent. With few points several shapes are indistinguishable. Each parameter is a point estimate without an error bar."),
-            use_for = HTML("Inspecting single clusters and testing which of a set of simple shapes fits each best."),
-            next_steps = HTML("Use the ranked fits to describe individual clusters. Check a shape claim on many clusters and on a simulated structure from the Simulator tab.")),
-          helpText("Step through individual Median Cluster structures from every loaded file."),
-          .detail("Loads clusters from every file with the current de-blinking and clustering. Points follow ",
-                  "de-blinking: one per molecule when it is on, one per trace ID when off, where a molecule ",
-                  "that blinked six times pulls the fit six times as hard. Requires Median Clustering."),
+            HTML("Projections and 3D view of one cluster; radial distances from an algebraic sphere-fit centre (<b>K&aring;sa 1976</b>), with filled and thin-shell references matched by approximate Bayesian computation (<b>Beaumont, Zhang &amp; Balding 2002</b>); within-cluster nearest neighbours (<b>Clark &amp; Evans 1954</b>); optional orthogonal-distance shape fits ranked by <b>AICc</b> (Hurvich &amp; Tsai 1989), <b>AIC</b> (Akaike 1974) or <b>BIC</b> (Schwarz 1978). The shape dictionary and the references are tool-original."),
+            HTML("The radial and nearest-neighbour analyses run on de-blinked molecules when de-blinking is on, else on trace IDs. The references for the selected cluster are simulated through the same label model, de-blink merge, Median Clustering and centre as the data. The yellow line in the nearest-neighbour plot is the de-blink merge distance, below which two molecules cannot be told apart."),
+            HTML("One cluster is one observation: with 10 to 30 members its histogram is jagged and a single cluster rarely settles a question. Use the Hollow or Filled panel for the population. A filled ball also peaks toward its edge, so read the radial counts against the references. The sphere-fit centre suits round and moderately elongated clusters; for flat or rod-like clusters choose the centroid or the geometric median. Shape fits always name a winner, even when the true shape is absent."),
+            use_for = HTML("Inspecting the shape, size, packing and radial organisation of individual clusters."),
+            next_steps = HTML("Check a feature seen here on many clusters with the population panels, and on simulated structures from the Simulator tab.")),
+          helpText("Step through individual Median Clusters from every loaded file."),
           checkboxInput("viewer_active_only", "Active file only", value = FALSE),
           actionButton("run_viewer", "Run / Load clusters", icon = icon("play"), class = "btn-primary btn-sm"),
           tags$br(), tags$br(),
@@ -2263,12 +2300,36 @@ smlm_ui <- fluidPage(
             column(6, actionButton("viewer_next", "Next >", class = "btn-sm btn-block"))
           ),
           tags$br(),
-          tags$b(textOutput("viewer_header", inline = TRUE)),
-          tags$br(), tags$br(),
           radioButtons("viewer_mode", "View",
-                       choices = c("3D" = "3d", "2D PCA (PC1 vs PC2)" = "pca"),
-                       selected = "3d", inline = TRUE),
-          checkboxInput("viewer_enable_fit", "Enable shape fitting (MLE + best-fit overlay)", value = FALSE),
+                       choices = c("Projections (xy, xz, yz)" = "proj", "3D" = "3d",
+                                   "2D PCA (PC1 vs PC2)" = "pca"),
+                       selected = "proj"),
+          radioButtons("viewer_points", "Points",
+                       choices = c("Analysis unit (de-blinked molecules or trace IDs)" = "unit",
+                                   "Trace ID medians" = "tid", "Localizations" = "loc"),
+                       selected = "unit"),
+          checkboxInput("viewer_neighbours", "Show nearby points outside the cluster (grey)", value = TRUE),
+          radioButtons("viewer_centre", "Centre",
+                       choices = c("Sphere fit" = "sphere", "Centroid" = "mean",
+                                   "Geometric median" = "geomed"),
+                       selected = "sphere", inline = TRUE),
+          checkboxInput("viewer_show_centres", "Show centre markers", value = TRUE),
+          numericInput("viewer_bin_nm", "Radial bin width (nm)", value = 20, min = 1, step = 5),
+          checkboxInput("viewer_refs", "Compare with filled and shell references", value = TRUE),
+          conditionalPanel(
+            condition = "input.viewer_refs == true",
+            selectInput("viewer_label_preset", "Labeling method (same presets as the Simulator)",
+                        choices  = names(minflux_label_presets()),
+                        selected = "Nanobody (DOL ≈1)"),
+            conditionalPanel(
+              condition = "input.viewer_label_preset == 'Custom'",
+              numericInput("viewer_fluor_custom",  "Fluorophores / molecule (mean)",    value = 1,   min = 1, step = 1),
+              numericInput("viewer_link_custom",   "Linker length (nm)",                value = 3,   min = 0, step = 0.5),
+              numericInput("viewer_spread_custom", "Dye spread within complex (nm)",    value = 0,   min = 0, step = 0.5),
+              numericInput("viewer_blink_custom",  "Extra blinks / fluorophore (mean)", value = 0.2, min = 0, step = 0.1)
+            )
+          ),
+          checkboxInput("viewer_enable_fit", "Enable shape fitting (MLE + best-fit overlay, 3D and PCA views)", value = FALSE),
           conditionalPanel(
             condition = "input.viewer_enable_fit == true",
             radioButtons("viewer_rank", "Rank best fit by",
@@ -2293,7 +2354,13 @@ smlm_ui <- fluidPage(
           )
         ),
         column(9,
-          plotlyOutput("viewer_plot", height = "520px")
+          tags$b(textOutput("viewer_header", inline = TRUE)),
+          uiOutput("viewer_stats"),
+          plotlyOutput("viewer_plot", height = "460px"),
+          fluidRow(
+            column(6, plotlyOutput("viewer_radial_plot", height = "330px")),
+            column(6, plotlyOutput("viewer_nn_plot", height = "330px"))
+          )
         )
       ),
 
@@ -2333,6 +2400,62 @@ smlm_ui <- fluidPage(
         column(9,
           plotlyOutput("rog_hist", height = "380px"),
           uiOutput("rog_small_n")
+        )
+      ),
+
+      tags$hr(),
+
+      # -- Hollow or Filled (radial test) --------------------------------------
+      fluidRow(
+        column(3,
+          h4("Hollow or Filled"),
+          .method_box(
+            HTML("Tool-original. Radial distances of members from an algebraic sphere-fit centre (<b>K&aring;sa 1976</b>; a circle fit on 2-D data); per-cluster statistic h = mean(r) / sd(r). Each cluster is ranked against simulated objects matched on member count and RMS radius, with the regression adjustment of approximate Bayesian computation (<b>Beaumont, Zhang &amp; Balding 2002</b>); ranks are pooled with a uniform-rank z test."),
+            HTML("The simulated objects pass through the same label model, blinking, de-blink merge, Median Clustering and centre fit as the data, so the sphere-fit centre cannot favour either reference. These steps shape the radial profile: the merge imposes a minimum spacing that empties the centre of small clusters, and the linker blurs a shell into a band. On 2-D data the null is the projection of the 3-D objects."),
+            HTML("Below about 15 members per cluster a single cluster cannot be called on its own; the pooled result needs many clusters of one kind. Power follows the number of independent targets, so a label with many dyes per target inflates the member count without adding information. A shell smaller than about three linker lengths is indistinguishable from a filled object. Only two references are tested, a uniformly filled ball and a thin complete shell: a partial cap, a thick shell or a mix of both lands between them. The result depends on the label preset matching the experiment."),
+            use_for = HTML("Testing whether a population of roughly round clusters has molecules on a shell around an empty centre."),
+            next_steps = HTML("Read the separability column before a non-significant result. Check flagged clusters in Single Cluster Analysis. Confirm on simulated hollow spheres from the Simulator tab at your cluster size and label.")),
+          helpText("Tests whether Median Clusters are hollow shells or evenly filled, against simulated references that went through the same processing."),
+          .detail("Rank against filled: near 1 means the cluster is more hollow than a filled ball of the same size and ",
+                  "member count. Rank against shell: near 0 means it is fuller than a thin shell. Separability is the ",
+                  "chance that a simulated shell scores more hollow than a simulated ball at these sizes (0.5 means ",
+                  "the two cannot be told apart). The profile plot shows the pooled fraction of members within each ",
+                  "distance from the centre, scaled by each cluster's RMS radius, with 95% bands for both references. ",
+                  "Requires Median Clustering."),
+          selectInput("hollow_label_preset", "Labeling method (same presets as the Simulator)",
+                      choices  = names(minflux_label_presets()),
+                      selected = "Nanobody (DOL ≈1)"),
+          conditionalPanel(
+            condition = "input.hollow_label_preset == 'Custom'",
+            numericInput("hollow_fluor_custom",  "Fluorophores / molecule (mean)",    value = 1,   min = 1, step = 1),
+            numericInput("hollow_link_custom",   "Linker length (nm)",                value = 3,   min = 0, step = 0.5),
+            numericInput("hollow_spread_custom", "Dye spread within complex (nm)",    value = 0,   min = 0, step = 0.5),
+            numericInput("hollow_blink_custom",  "Extra blinks / fluorophore (mean)", value = 0.2, min = 0, step = 0.1)
+          ),
+          numericInput("hollow_min_members", "Min members per cluster", value = 8, min = 5),
+          numericInput("hollow_nsim", "Simulated objects per cluster and reference", value = 300, min = 100, step = 100),
+          radioButtons("hollow_view", "Plot",
+                       choices = c("Radial distance, all clusters of a file" = "hist",
+                                   "Pooled radial profile" = "profile",
+                                   "Rank histogram" = "ranks"),
+                       selected = "hist"),
+          conditionalPanel(
+            condition = "input.hollow_view == 'hist'",
+            selectInput("hollow_hist_dataset", "Dataset", choices = character(0)),
+            numericInput("hollow_bin_nm", "Bin width (nm)", value = 10, min = 1, step = 1),
+            .detail("One curve per cluster: members per distance bin from its centre. A filled ball also ",
+                    "peaks toward its edge, because the volume at radius r grows with r². Inspect one ",
+                    "cluster against its matched references in Single Cluster Analysis.")
+          ),
+          checkboxInput("hollow_all_files", "Use all loaded files (uncheck for active file only)", value = TRUE),
+          actionButton("run_hollow", "Run", icon = icon("play"), class = "btn-primary btn-sm"),
+          downloadButton("download_hollow", "Download", class = "btn-sm"),
+          uiOutput("hollow_stale")
+        ),
+        column(9,
+          plotlyOutput("hollow_plot", height = "420px"),
+          uiOutput("hollow_summary"),
+          uiOutput("hollow_notes")
         )
       ),
 
@@ -2579,6 +2702,8 @@ smlm_ui <- fluidPage(
                     tags$td("Bivariate NN distances (Clark & Evans 1954; Dixon 2002) with an object-based co-localization read-out (Lachmanovich et al. 2003; Dunn et al. 2011)")),
             tags$tr(tags$td(style="padding:1px 14px 1px 0; vertical-align:top; color:#666;", tags$b("Radius of gyration")),
                     tags$td("Standard second-moment cluster size (gyration tensor); anisotropy after Rudnick & Gaspari 1986")),
+            tags$tr(tags$td(style="padding:1px 14px 1px 0; vertical-align:top; color:#666;", tags$b("Hollow or filled")),
+                    tags$td("Built for this app. Algebraic sphere-fit centre (Kåsa 1976); reference objects matched by approximate Bayesian computation with regression adjustment (Beaumont, Zhang & Balding 2002)")),
             tags$tr(tags$td(style="padding:1px 14px 1px 0; vertical-align:top; color:#666;", tags$b("Ripley's L(r)")),
                     tags$td("Ripley 1977; variance-stabilising L-transform, Besag 1977")),
             tags$tr(tags$td(style="padding:1px 14px 1px 0; vertical-align:top; color:#666;", tags$b("Pair correlation g(r)")),

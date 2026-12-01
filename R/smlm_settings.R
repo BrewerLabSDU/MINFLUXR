@@ -43,6 +43,7 @@
 # GOAL: one row per setting. `type` decides how a value is coerced:
 #   flag   TRUE/FALSE                 num    one number      int   one whole number
 #   range  NULL (no filter) or c(lo, hi)                     choice one of `choices`
+#   text   one string ("" when unset)
 # `min`/`max` bound a number; `na_ok` lets NA through (an unset spread target).
 # `stage` is documentation: where in the pipeline the setting acts.
 .smlm_min_locs <- if (exists("MIN_LOCS_FOR_SPREAD_DEFAULT")) MIN_LOCS_FOR_SPREAD_DEFAULT else 5L
@@ -103,6 +104,9 @@ SMLM_SETTINGS_SPEC <- list(
   cluster2_min_members   = .ss(0, "int", "cluster2", min = 0),
   # "within" = every channel separately; "only:<k>" = one channel, for inspection
   cluster_group_scope    = .ss("within", "choice", "cluster2"),
+  # Per-file eps2 / minPts (from Auto-detect), as JSON; "" = every file uses the
+  # shared eps2 / minpts2. Resolved per file by cluster2_params_for().
+  cluster2_per_file      = .ss("", "text", "cluster2"),
 
   # ── Opt-in gates that rewrite the data before clustering.
   fid_exclude      = .ss(FALSE, "flag", "gates"),
@@ -147,6 +151,10 @@ rm(.ss)
       x <- suppressWarnings(as.numeric(v))
       if (length(x) != 2L) { say("needs two values; using the default"); return(def) }
       x
+    },
+    text = {
+      x <- as.character(v)
+      if (!length(x) || is.na(x[1])) "" else x[1]
     },
     choice = {
       x <- as.character(v)[1]
@@ -390,7 +398,7 @@ smlm_settings_restore_plan <- function(s, ids) {
   ids <- c(setdiff(ids, last), intersect(last, ids))
   selects <- c("cluster_group_scope", "dens_norm_unit")
   kind <- vapply(ids, function(id) switch(SMLM_SETTINGS_SPEC[[id]]$type,
-    flag = "checkbox", num = "numeric", int = "numeric", range = "range",
+    flag = "checkbox", num = "numeric", int = "numeric", range = "range", text = "text",
     choice = if (id %in% selects) "select" else "radio"), character(1))
   plan <- data.frame(id = ids, widget = unname(kind), stringsAsFactors = FALSE)
   attr(plan, "values") <- lapply(ids, function(id) .subset2(s, id))
