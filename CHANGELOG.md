@@ -83,7 +83,7 @@ that work. Results change where an entry says so.
 - Removed code that nothing ran: five outputs with no place in the interface, unused state and six
   unused helper functions.
 - The three server functions are split into part files under `server/`, one panel or core concern
-  each, with the computation in `R/`. See `server/README.md` and `docs/architecture_review.md`.
+  each, with the computation in `R/`. See `server/README.md` and `docs/architecture.md`.
 - Golden-output tests pin the numbers of every analysis panel on fixed simulated data, and smoke
   tests render every output. The default test run takes about 3.5 minutes;
   `MINFLUXR_SKIP_APP_TESTS=true` leaves these out.
