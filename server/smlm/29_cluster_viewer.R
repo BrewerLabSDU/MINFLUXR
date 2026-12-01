@@ -1,11 +1,14 @@
 ## ─────────────────────────────────────────────────────────────────────────────
-## server/smlm/29_cluster_viewer.R  -  panel: cluster viewer and shape fit (exploratory)
+## server/smlm/29_cluster_viewer.R  -  panel: Single Cluster Analysis
 ## ─────────────────────────────────────────────────────────────────────────────
 ## Part of smlm_server(). Not a standalone script: its statements are evaluated in
 ## the server function's environment, in file-name order (server/parts.R).
 ##
-## Snapshot of the clusters to browse, the current cluster, the shape fits
-## with model selection, and the viewer plot.
+## Inspects one Median Cluster at a time: snapshot of the clusters to browse,
+## the current cluster, xy/xz/yz projections, 3D and PCA views, the optional
+## shape fits with model selection, counts per shell from the centre with matched
+## filled and shell references, and within-cluster nearest neighbours. Input ids
+## keep the historical viewer_* prefix so saved settings and tests stay valid.
 ##
 ## INTERFACE (generated: Rscript tools/server_map.R --headers; do not edit by hand)
 ##   DEFINES for other parts:
@@ -13,10 +16,11 @@
 ##   READS from other parts:
 ##     01_view_upload: smlm_file_store
 ##     23_prepared_cache: cluster2_label, deblink_on, prepared_df
+##     35_hollowness: hollow_label_for
 ## END INTERFACE
 ## ─────────────────────────────────────────────────────────────────────────────
 
-## ── Cluster Viewer (2D / 3D + shape fit) ──────────────────────────────────
+## ── Single Cluster Analysis (formerly Cluster Viewer) ──────────────────────────────────
 # Inspect one Median Cluster structure at a time. A Run button snapshots the
 # clusters; Prev/Next and view options then work on that snapshot, so it does
 # not refresh on filter/plot changes until Run is pressed again.
@@ -46,13 +50,36 @@ observeEvent(input$run_viewer, {
     nms <- if (!is.null(af) && af %in% nms) af else nms[1]
   }
 
-  parts <- list(); skipped <- character(0)
+  s_now <- smlm_settings_from_input(input)              # settings the references follow
+  parts <- list(); skipped <- character(0); units <- list(); nps <- list()
   withProgress(message = "Loading Median Clusters...", value = 0, {
     for (i in seq_along(nms)) {
       nm <- nms[[i]]
       incProgress(1 / length(nms), detail = nm)
       d <- tryCatch(prepared_df(nm, needs_cluster = TRUE), error = function(e) NULL)
       if (is.null(d) || !nrow(d) || !"cluster2" %in% names(d)) { skipped <- c(skipped, nm); next }
+
+      # Every unit of the file (in a cluster or not), as one median point. The
+      # panel draws the ones near the selected cluster in grey, for context.
+      ucol <- if (deblink_on() && "cluster" %in% names(d) &&
+                  any(!is.na(d$cluster) & d$cluster > 0L)) "cluster" else "tid"
+      du <- if (ucol == "cluster") d[!is.na(d$cluster) & d$cluster > 0L, , drop = FALSE] else d
+      if (!"z" %in% names(du)) du$z <- 0
+      units[[nm]] <- du %>%
+        dplyr::group_by(.data[[ucol]]) %>%
+        dplyr::summarise(x = stats::median(x, na.rm = TRUE), y = stats::median(y, na.rm = TRUE),
+                         z = stats::median(z, na.rm = TRUE),
+                         cluster2 = dplyr::first(cluster2), .groups = "drop") %>%
+        dplyr::mutate(.vfile = nm) %>%
+        dplyr::select(.vfile, cluster2, x, y, z)
+      # Reference-model settings per channel (radial references and the NN floor),
+      # computed on the whole file exactly as the Hollow or Filled panel does.
+      for (pt in channel_parts(d, nm)) {
+        ch <- if ("channel" %in% names(pt$df)) as.character(pt$df$channel[1]) else "1"
+        nps[[paste0(nm, "#", ch)]] <- tryCatch(
+          hollow_null_params(d, pt$df, s_now, deblink = deblink_on()), error = function(e) NULL)
+      }
+
       d <- d[!is.na(d$cluster2) & d$cluster2 > 0L, , drop = FALSE]
       if (!nrow(d)) { skipped <- c(skipped, nm); next }
       d$.vfile <- nm
@@ -66,12 +93,13 @@ observeEvent(input$run_viewer, {
                              cluster2_label()), type = "warning")
     viewer_snapshot(NULL); return()
   }
-  df <- dplyr::bind_rows(parts)
+  df <- bind_rows_loose(parts)         # column types may differ between files
   keys <- df %>%
     dplyr::distinct(.vkey, .vfile, cluster2) %>%
     dplyr::arrange(.vfile, cluster2)
 
-  viewer_snapshot(list(df = df, ids = keys$.vkey, keys = keys))
+  viewer_snapshot(list(df = df, ids = keys$.vkey, keys = keys,
+                       units = dplyr::bind_rows(units), np = nps))
   viewer_idx(1L)
   msg <- sprintf("Loaded %d Median Cluster structure(s) from %d file(s).",
                  nrow(keys), length(parts))
@@ -139,8 +167,21 @@ viewer_current <- reactive({
   zc    <- if ("z" %in% names(sub)) sub$z else rep(0, nrow(sub))
   cloud <- cbind(x = sub$x, y = sub$y, z = zc)
   cloud <- cloud[stats::complete.cases(cloud), , drop = FALSE]
+  # Reference-model settings of this cluster's file and channel.
+  chan <- if ("channel" %in% names(sub)) as.character(sub$channel[1]) else "1"
+  np   <- s$np[[paste0(src, "#", chan)]]
+  # Neighbouring units: same file, outside this cluster, within 1.5x the
+  # cluster's largest distance from its centroid.
+  mm  <- as.matrix(cent[, c("x", "y", "z")])
+  ctr <- colMeans(mm)
+  rmax <- max(sqrt(rowSums(sweep(mm, 2, ctr)^2)), 1)
+  nb <- if (!is.null(s$units)) {
+    u <- s$units[s$units$.vfile == src & (is.na(s$units$cluster2) | s$units$cluster2 != id), , drop = FALSE]
+    d <- sqrt((u$x - ctr[1])^2 + (u$y - ctr[2])^2 + (u$z - ctr[3])^2)
+    as.matrix(u[is.finite(d) & d <= 1.5 * rmax, c("x", "y", "z"), drop = FALSE])
+  } else NULL
   list(idx = idx, n = n, id = id, file = src, sub = sub,
-       unit = unit_col,
+       unit = unit_col, np = np, nb = nb,
        mat = as.matrix(cent[, c("x", "y", "z")]),
        w_eco = w,
        cloud = cloud)
@@ -280,14 +321,263 @@ output$viewer_rmsd_table <- renderTable({
   )
 }, striped = TRUE, spacing = "xs")
 
+# =============================================================================
+# SINGLE CLUSTER ANALYSIS: centre, radii, references, points
+# =============================================================================
+
+# GOAL: the radial analysis of the selected cluster: the centre (sphere fit by
+#   default), each member's distance from it, the summary statistics, and,
+#   when asked, the filled-ball and thin-shell references simulated for THIS
+#   cluster with the same label preset, de-blink merge, Median Clustering and
+#   centre (hollow_test with one cluster; seeded, so it is stable per cluster).
+#   Members are the analysis unit: de-blinked molecules when de-blinking is on,
+#   else trace IDs, as in every other Median-Cluster panel.
+viewer_radial <- reactive({
+  cur <- viewer_current()
+  X   <- cur$mat
+  shiny::validate(shiny::need(nrow(X) >= 3, "Need at least 3 members for a radial profile."))
+  np     <- cur$np
+  use_z  <- if (!is.null(np)) isTRUE(np$use_z) else TRUE
+  centre <- input$viewer_centre %||% "sphere"
+  os <- hollow_object_stats(X, rep(1L, nrow(X)), use_z, centre)
+  C  <- os$centre[1, ]
+  ctr <- c(C[1], C[2], if (length(C) >= 3) C[3] else stats::median(X[, 3]))   # 2-D: keep data z
+  r_nm <- os$r_norm[[1]] * os$stats$rms                         # member radii in nm
+  # All three candidate centres, so the views can show where the unselected
+  # ones sit relative to the chosen one (rows sphere / mean / geomed).
+  alt <- t(vapply(c("sphere", "mean", "geomed"), function(m) {
+    Cm <- hollow_object_stats(X, rep(1L, nrow(X)), use_z, m)$centre[1, ]
+    c(Cm[1], Cm[2], if (length(Cm) >= 3) Cm[3] else ctr[3])
+  }, numeric(3)))
+  refs <- NULL
+  if (isTRUE(input$viewer_refs) && nrow(X) >= 5 && !is.null(np)) {
+    withProgress(message = "Simulating references for this cluster...", value = 0.5, {
+      refs <- tryCatch(
+        hollow_test(data.frame(cluster2 = 1L, x = X[, 1], y = X[, 2], z = X[, 3]),
+                    hollow_label_for("viewer"), sig_c = np$sig_c, thr = np$thr, w = np$w,
+                    use_z = use_z, c2 = np$c2, unit = np$unit, min_members = 5L,
+                    n_prop = 300L, centre = centre),
+        error = function(e) NULL)
+    })
+  }
+  list(r_nm = r_nm, stats = os$stats, centre = unname(ctr), centres = alt,
+       centre_method = centre, refs = refs, use_z = use_z, np = np)
+})
+
+# GOAL: ring radii for the 2D views, evenly spaced at a multiple of the radial
+#   bin width so each band between two rings matches bars of the counts-per-shell
+#   histogram. The step doubles, triples, ... until at most max_rings rings
+#   reach the outermost member.
+.viewer_ring_radii <- function(r_nm, bw, max_rings = 6L) {
+  top  <- max(r_nm, bw)
+  step <- bw * max(1, ceiling(top / (bw * max_rings)))   # a whole number of bins
+  list(radii = seq(step, max(step, top), by = step), step = step, bins = step / bw)
+}
+
+.centre_labels <- c(sphere = "Sphere-fit centre", mean = "Centroid", geomed = "Geometric median")
+
+# GOAL: centre markers for a 2D view in centre-relative coordinates: the chosen
+#   centre as a large black cross at (0, 0), the other two as small open grey
+#   markers, so switching the Centre control visibly moves the points. The
+#   "Show centre markers" checkbox hides them; the view stays centred.
+.viewer_centre_markers <- function(f, rr, P, show_legend = TRUE) {
+  if (!isTRUE(input$viewer_show_centres %||% TRUE)) return(f)
+  others <- setdiff(rownames(rr$centres), rr$centre_method)
+  op <- P(rr$centres[others, , drop = FALSE])
+  f %>%
+    plotly::add_markers(x = op[, 1], y = op[, 2], name = "Other centres",
+                        text = .centre_labels[others], hoverinfo = "text",
+                        legendgroup = "oc", showlegend = show_legend,
+                        marker = list(symbol = "circle-open", size = 9, color = "#555",
+                                      line = list(width = 1.5))) %>%
+    plotly::add_markers(x = 0, y = 0, name = .centre_labels[[rr$centre_method]],
+                        hoverinfo = "name", legendgroup = "cc", showlegend = show_legend,
+                        marker = list(symbol = "cross-thin-open", size = 16, color = "black",
+                                      line = list(width = 2.5)))
+}
+
+# GOAL: what the plots draw as points. "unit" = the analysis unit (de-blinked
+#   molecules or trace medians) over faint localizations; "tid" = trace medians
+#   over faint localizations; "loc" = the localizations themselves.
+viewer_points <- function(cur) {
+  mode <- input$viewer_points %||% "unit"
+  unit_nm <- if (identical(cur$unit, "cluster")) "De-blinked molecules" else "Trace medians"
+  if (identical(mode, "loc"))
+    return(list(main = cur$cloud, main_name = "Localizations", faint = NULL))
+  if (identical(mode, "tid")) {
+    sub <- cur$sub
+    zz  <- if ("z" %in% names(sub)) sub$z else rep(0, nrow(sub))
+    g   <- split(seq_len(nrow(sub)), sub$tid)                 # rows of each trace
+    tm  <- t(vapply(g, function(ix) c(stats::median(sub$x[ix]), stats::median(sub$y[ix]),
+                                      stats::median(zz[ix])), numeric(3)))
+    return(list(main = tm, main_name = "Trace medians", faint = cur$cloud))
+  }
+  list(main = cur$mat, main_name = unit_nm, faint = cur$cloud)
+}
+
+# Colours shared by every view of the panel.
+.vc <- list(member = "#B2182B", faint = "rgba(178,24,43,0.18)", nb = "#9E9E9E",
+            ring = "#6A8CC7", fit = "#D7301F")
+
+# GOAL: one line of numbers under the header: size, roundness, and, with
+#   references on, this cluster's ranks against the filled and shell references.
+output$viewer_stats <- renderUI({
+  rr <- tryCatch(viewer_radial(), error = function(e) NULL)
+  if (is.null(rr)) return(NULL)
+  st <- rr$stats
+  ref_txt <- if (!is.null(rr$refs) && nrow(rr$refs$table)) {
+    tb <- rr$refs$table[1, ]
+    sprintf("   |   rank vs filled %.2f, vs shell %.2f (separability %.2f)",
+            tb$rank_ball, tb$rank_shell, tb$sep_auc)
+  } else ""
+  tags$div(style = "font-size:0.85em; color:#444; margin:2px 0 6px;",
+    sprintf("RMS radius %.0f nm   |   h = mean(r)/sd(r) %.1f   |   asphericity %.2f%s",
+            st$rms, st$h, st$asph, ref_txt))
+})
+
+# GOAL: counts per shell from the centre, in nm, with the matched references.
+output$viewer_radial_plot <- renderPlotly({
+  rr <- viewer_radial()
+  bw <- max(1, as.numeric(input$viewer_bin_nm %||% 20))
+  unit_lbl <- if (identical(viewer_current()$unit, "cluster")) "de-blinked molecules" else "trace IDs"
+  refs <- rr$refs
+  nb  <- if (!is.null(refs)) refs$null_r$ball[[1]] else list()
+  ns  <- if (!is.null(refs)) refs$null_r$shell[[1]] else list()
+  rms <- rr$stats$rms
+  top <- max(c(rr$r_nm, if (length(ns)) unlist(ns) * rms,
+               if (length(nb)) stats::quantile(unlist(nb) * rms, 0.99)), na.rm = TRUE)
+  hh <- hollow_radial_hist(rr$r_nm, nb, ns, rms, seq(0, ceiling(top / bw) * bw + bw, by = bw))
+  fig <- plotly::plot_ly() %>%
+    plotly::add_bars(x = hh$mid, y = hh$obs, width = bw * 0.92, name = "This cluster",
+                     marker = list(color = .vc$member, opacity = 0.8),
+                     hovertemplate = "%{x:.0f} nm: %{y}<extra></extra>")
+  band <- function(fig, lo, mid, hi, col, fill, name) fig %>%
+    plotly::add_ribbons(x = hh$mid, ymin = lo, ymax = hi, name = paste(name, "95%"),
+                        fillcolor = fill, line = list(width = 0, shape = "hvh"),
+                        hoverinfo = "skip", showlegend = FALSE) %>%
+    plotly::add_lines(x = hh$mid, y = mid, name = name,
+                      line = list(color = col, dash = "dash", width = 1.5, shape = "hvh"))
+  if (length(nb)) fig <- band(fig, hh$ball_lo, hh$ball_mean, hh$ball_hi, "rgb(31,119,180)",
+                              "rgba(31,119,180,0.15)", "Filled, expected")
+  if (length(ns)) fig <- band(fig, hh$shell_lo, hh$shell_mean, hh$shell_hi, "rgb(90,90,90)",
+                              "rgba(90,90,90,0.12)", "Thin shell, expected")
+  fig %>% plotly::layout(
+    title = list(text = sprintf("Counts per %g nm shell", bw), font = list(size = 12)),
+    xaxis = list(title = "Distance from cluster centre (nm)", rangemode = "tozero"),
+    yaxis = list(title = paste0("Members (", unit_lbl, ")"), rangemode = "tozero"),
+    bargap = 0, legend = list(orientation = "h", y = -0.3),
+    margin = list(t = 40), paper_bgcolor = "white", plot_bgcolor = "white")
+})
+
+# GOAL: nearest-neighbour distances between the members of this cluster, with
+#   the de-blink merge distance as the floor no two molecules can sit below.
+output$viewer_nn_plot <- renderPlotly({
+  cur <- viewer_current(); rr <- viewer_radial()
+  X <- cur$mat
+  shiny::validate(shiny::need(nrow(X) >= 3, "Need at least 3 members."))
+  Xd  <- if (isTRUE(rr$use_z)) X else X[, 1:2, drop = FALSE]
+  nn  <- as.numeric(dbscan::kNN(Xd, k = 1)$dist)            # distance to nearest member
+  med <- stats::median(nn)
+  shapes <- list(list(type = "line", x0 = med, x1 = med, y0 = 0, y1 = 1, yref = "paper",
+                      line = list(color = "#333", dash = "dash", width = 1.5)))
+  floor_txt <- ""
+  if (identical(cur$unit, "cluster") && !is.null(rr$np) && isTRUE(is.finite(rr$np$thr))) {
+    shapes <- c(shapes, list(list(type = "line", x0 = rr$np$thr, x1 = rr$np$thr, y0 = 0, y1 = 1,
+                                  yref = "paper", line = list(color = "#E6A100", width = 3))))
+    floor_txt <- sprintf(", merge floor %.1f nm", rr$np$thr)
+  }
+  unit_lbl <- if (identical(cur$unit, "cluster")) "de-blinked molecules" else "trace IDs"
+  plotly::plot_ly(x = nn, type = "histogram", nbinsx = max(8L, min(30L, length(nn) %/% 2L)),
+                  marker = list(color = .vc$member, opacity = 0.8,
+                                line = list(color = "white", width = 0.5)),
+                  hovertemplate = "%{x} nm: %{y}<extra></extra>") %>%
+    plotly::layout(
+      title = list(text = sprintf("NN: median %.0f nm%s", med, floor_txt), font = list(size = 12)),
+      xaxis = list(title = sprintf("%s nearest-neighbour distance (nm)",
+                                   if (isTRUE(rr$use_z)) "3D" else "2D"), rangemode = "tozero"),
+      yaxis = list(title = paste0("Members (", unit_lbl, ")")),
+      shapes = shapes, showlegend = FALSE, margin = list(t = 40),
+      paper_bgcolor = "white", plot_bgcolor = "white")
+})
+
+# GOAL: xy, xz and yz projections side by side in coordinates relative to the
+#   chosen centre, so the centre is always (0, 0) and switching the Centre
+#   control moves the points. Members in colour, neighbours in grey, the chosen
+#   centre as a cross, the other two centres as open markers, and dashed rings
+#   at even steps of a whole number of radial bins. The three panels share one
+#   half-width and a 1:1 aspect, so a round cluster looks round in every view.
+build_viewer_proj_fig <- function(cur) {
+  rr  <- viewer_radial()
+  pts <- viewer_points(cur)
+  ctr <- rr$centre
+  rel <- function(P) if (is.null(P)) NULL else sweep(P, 2, ctr)   # centre-relative
+  main <- rel(pts$main); faint <- rel(pts$faint)
+  nbm  <- if (isTRUE(input$viewer_neighbours)) rel(cur$nb) else NULL
+  cen  <- rel(rr$centres)
+  bw   <- max(1, as.numeric(input$viewer_bin_nm %||% 20))
+  rg   <- .viewer_ring_radii(rr$r_nm, bw)
+  rings <- rg$radii
+  half <- max(abs(rbind(main, faint, nbm, cen)), rings) * 1.08   # common half-width
+  pairs <- list(list(1L, 2L, "x (nm)", "y (nm)", "xy"), list(1L, 3L, "x (nm)", "z (nm)", "xz"),
+                list(2L, 3L, "y (nm)", "z (nm)", "yz"))
+  # Rings, ranges and titles go on EACH PANEL before subplot(): subplot()
+  # rebuilds the combined layout and silently drops shapes added afterwards,
+  # while panel shapes survive with their axis references remapped.
+  rings_on <- function() lapply(rings, function(rad) list(
+    type = "circle", xref = "x", yref = "y", x0 = -rad, x1 = rad, y0 = -rad, y1 = rad,
+    line = list(color = .vc$ring, dash = "dash", width = 1)))
+  panels <- lapply(seq_along(pairs), function(k) {
+    a <- pairs[[k]][[1]]; b <- pairs[[k]][[2]]
+    f <- plotly::plot_ly()
+    if (!is.null(nbm) && nrow(nbm))
+      f <- f %>% plotly::add_markers(x = nbm[, a], y = nbm[, b], name = "Not in cluster",
+                                     legendgroup = "nb", showlegend = k == 1,
+                                     marker = list(color = .vc$nb, size = 4, opacity = 0.7))
+    if (!is.null(faint))
+      f <- f %>% plotly::add_markers(x = faint[, a], y = faint[, b], name = "Localizations",
+                                     legendgroup = "loc", showlegend = k == 1,
+                                     marker = list(color = .vc$faint, size = 2.5))
+    f <- f %>%
+      plotly::add_markers(x = main[, a], y = main[, b], name = pts$main_name,
+                          legendgroup = "main", showlegend = k == 1,
+                          marker = list(color = .vc$member, size = 6,
+                                        line = list(color = "white", width = 0.4)))
+    .viewer_centre_markers(f, rr, function(P) rel(P)[, c(a, b), drop = FALSE],
+                           show_legend = k == 1) %>%
+      plotly::layout(shapes = rings_on(),
+                     xaxis = list(title = sub("(nm)", "from centre (nm)", pairs[[k]][[3]], fixed = TRUE),
+                                  range = c(-half, half), zeroline = FALSE),
+                     yaxis = list(title = sub("(nm)", "from centre (nm)", pairs[[k]][[4]], fixed = TRUE),
+                                  range = c(-half, half), zeroline = FALSE))
+  })
+  fig <- plotly::subplot(panels, nrows = 1, shareX = FALSE, shareY = FALSE,
+                         titleX = TRUE, titleY = TRUE, margin = 0.06)
+  # 1:1 aspect in every panel, so a round cluster looks round in each view.
+  fig %>% plotly::layout(
+    xaxis  = list(scaleanchor = "y",  scaleratio = 1),
+    xaxis2 = list(scaleanchor = "y2", scaleratio = 1),
+    xaxis3 = list(scaleanchor = "y3", scaleratio = 1),
+    title  = list(text = sprintf("Centred on the %s. Dashed rings every %g nm (%s)",
+                                 tolower(.centre_labels[[rr$centre_method]]), rg$step,
+                                 if (rg$bins == 1) "one radial bin"
+                                 else sprintf("%d radial bins", as.integer(rg$bins))),
+                  font = list(size = 11, color = "#555"), x = 0, xanchor = "left"),
+    legend = list(orientation = "h", y = -0.25),
+    margin = list(t = 40, b = 70),
+    paper_bgcolor = "white", plot_bgcolor = "white")
+}
+
 output$viewer_plot <- renderPlotly({
   cur   <- viewer_current()
-  mat   <- cur$mat
-  cloud <- cur$cloud
-  # Series name follows the unit, so the legend cannot claim "trace medians"
-  # while showing de-blinked molecule centroids.
-  unit_nm <- if (identical(cur$unit, "cluster")) "De-blinked molecules" else "Trace medians"
-  mode  <- input$viewer_mode %||% "3d"
+  mode  <- input$viewer_mode %||% "proj"
+  if (identical(mode, "proj")) return(build_viewer_proj_fig(cur))
+  # Points follow the Points control; the series name follows the unit, so the
+  # legend cannot claim "trace medians" while showing de-blinked molecules.
+  pts   <- viewer_points(cur)
+  mat   <- pts$main
+  cloud <- pts$faint
+  unit_nm <- pts$main_name
+  nbm   <- if (isTRUE(input$viewer_neighbours)) cur$nb else NULL
 
   vf    <- viewer_fit()
   sel   <- input$viewer_fit_shape %||% "best"
@@ -297,22 +587,30 @@ output$viewer_plot <- renderPlotly({
   f          <- if (!is.na(shape) && !is.null(vf)) vf$fits[[shape]] else NULL
   is_surface <- !is.na(shape) && shape %in% c("sphere", "ellipsoid")
   is_curve   <- !is.na(shape) && shape %in% c("ring", "arc", "helix")
-  fit_col    <- "#D7301F"
+  fit_col    <- .vc$fit
 
   if (identical(mode, "pca")) {
-    shiny::validate(shiny::need(nrow(mat) >= 3, "Need >= 3 units for a PCA projection."))
+    shiny::validate(shiny::need(nrow(cur$mat) >= 3, "Need >= 3 units for a PCA projection."))
     # PCA basis from the UNIT centroids so unit length (localization count)
-    # does not weight the axes; the full cloud is then projected onto that basis.
-    ctr  <- colMeans(mat)
-    pca  <- stats::prcomp(sweep(mat, 2, ctr), center = FALSE, scale. = FALSE)
-    proj <- function(P) sweep(P, 2, ctr) %*% pca$rotation
-    cl   <- proj(cloud); md <- proj(mat)
-    fig  <- plotly::plot_ly() %>%
-      plotly::add_markers(x = cl[, 1], y = cl[, 2],
-        marker = list(color = "#2C7FB8", size = 3, opacity = 0.30),
-        name = "Localizations") %>%
+    # does not weight the axes. Every point set is then projected onto that
+    # basis about the CHOSEN centre, so (0, 0) is the same centre as in the
+    # projections and the rings mean the same distances.
+    rr   <- viewer_radial()
+    pca  <- stats::prcomp(cur$mat, center = TRUE, scale. = FALSE)
+    proj <- function(P) sweep(P, 2, rr$centre) %*% pca$rotation
+    md   <- proj(mat)
+    bw   <- max(1, as.numeric(input$viewer_bin_nm %||% 20))
+    rg   <- .viewer_ring_radii(rr$r_nm, bw)
+    fig  <- plotly::plot_ly()
+    if (!is.null(nbm) && nrow(nbm)) { nbp <- proj(nbm)
+      fig <- fig %>% plotly::add_markers(x = nbp[, 1], y = nbp[, 2], name = "Not in cluster",
+        marker = list(color = .vc$nb, size = 4, opacity = 0.7)) }
+    if (!is.null(cloud)) { cl <- proj(cloud)
+      fig <- fig %>% plotly::add_markers(x = cl[, 1], y = cl[, 2],
+        marker = list(color = .vc$faint, size = 3), name = "Localizations") }
+    fig <- fig %>%
       plotly::add_markers(x = md[, 1], y = md[, 2],
-        marker = list(color = "#08306B", size = 7, line = list(color = "white", width = 0.5)),
+        marker = list(color = .vc$member, size = 7, line = list(color = "white", width = 0.5)),
         name = unit_nm)
     if (!is.null(f) && is_curve) {
       cp <- .viewer_curve_points(f, shape)
@@ -329,18 +627,44 @@ output$viewer_plot <- renderPlotly({
           fillcolor = "rgba(215,48,31,0.12)",
           line = list(color = fit_col, width = 3), name = paste("Fit:", shape)) }
     }
+    fig <- .viewer_centre_markers(fig, rr, function(P) proj(P)[, 1:2, drop = FALSE])
+    rings <- lapply(rg$radii, function(rad) list(
+      type = "circle", xref = "x", yref = "y", x0 = -rad, x1 = rad, y0 = -rad, y1 = rad,
+      line = list(color = .vc$ring, dash = "dash", width = 1)))
     fig %>% plotly::layout(
-      xaxis  = list(title = "PC1 (nm)", scaleanchor = "y", scaleratio = 1),
-      yaxis  = list(title = "PC2 (nm)"),
+      xaxis  = list(title = "PC1 from centre (nm)", scaleanchor = "y", scaleratio = 1,
+                    zeroline = FALSE),
+      yaxis  = list(title = "PC2 from centre (nm)", zeroline = FALSE),
+      shapes = rings,
+      title  = list(text = sprintf("Centred on the %s. Dashed rings every %g nm",
+                                   tolower(.centre_labels[[rr$centre_method]]), rg$step),
+                    font = list(size = 11, color = "#555"), x = 0, xanchor = "left"),
       legend = list(orientation = "h"))
   } else {
-    fig <- plotly::plot_ly() %>%
-      plotly::add_trace(x = cloud[, 1], y = cloud[, 2], z = cloud[, 3],
+    fig <- plotly::plot_ly()
+    if (!is.null(nbm) && nrow(nbm))
+      fig <- fig %>% plotly::add_trace(x = nbm[, 1], y = nbm[, 2], z = nbm[, 3],
+        type = "scatter3d", mode = "markers", name = "Not in cluster",
+        marker = list(color = .vc$nb, size = 2.5, opacity = 0.6))
+    if (!is.null(cloud))
+      fig <- fig %>% plotly::add_trace(x = cloud[, 1], y = cloud[, 2], z = cloud[, 3],
         type = "scatter3d", mode = "markers",
-        marker = list(color = "#2C7FB8", size = 2, opacity = 0.30), name = "Localizations") %>%
+        marker = list(color = .vc$faint, size = 2), name = "Localizations")
+    fig <- fig %>%
       plotly::add_trace(x = mat[, 1], y = mat[, 2], z = mat[, 3],
         type = "scatter3d", mode = "markers",
-        marker = list(color = "#08306B", size = 4), name = unit_nm)
+        marker = list(color = .vc$member, size = 4), name = unit_nm)
+    # The chosen centre as a black diamond, the other two as small open grey
+    # markers, matching the 2D views.
+    rr <- viewer_radial()
+    oc <- rr$centres[setdiff(rownames(rr$centres), rr$centre_method), , drop = FALSE]
+    if (isTRUE(input$viewer_show_centres %||% TRUE)) fig <- fig %>%
+      plotly::add_trace(x = oc[, 1], y = oc[, 2], z = oc[, 3], type = "scatter3d",
+        mode = "markers", name = "Other centres", text = .centre_labels[rownames(oc)],
+        hoverinfo = "text", marker = list(symbol = "circle-open", size = 5, color = "#555")) %>%
+      plotly::add_trace(x = rr$centre[1], y = rr$centre[2], z = rr$centre[3],
+        type = "scatter3d", mode = "markers", name = .centre_labels[[rr$centre_method]],
+        marker = list(symbol = "diamond", size = 7, color = "black"))
     if (!is.null(f) && is_curve) {
       cp <- .viewer_curve_points(f, shape)
       if (!is.null(cp))

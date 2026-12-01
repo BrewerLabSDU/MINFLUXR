@@ -11,6 +11,18 @@ No change to any existing analysis method or result.
   `dataset_tag`"** (and the multiplex merge could stop the same way) when one loaded file was a re-imported CSV whose dataset tag was all
   digits (read as a number) and another's was not. Tables from different files are now stacked with
   `bind_rows_loose()`, which turns a column whose type differs between files into text.
+- **Hollow or Filled** (SMLM Analysis tab, Median-Cluster section): tests whether round Median
+  Clusters are shells or evenly filled. Each cluster is ranked against simulated filled and shell
+  objects matched on member count and radius and passed through the same labelling, de-blinking and
+  Median Clustering; ranks are pooled per dataset. Plots radial distance histograms in nm (one curve per
+  cluster), the pooled radial profile with both reference bands, or the rank histograms. Method:
+  `docs/MINFLUX_analysis_methods.md` §I-A.7b and §6.5b.
+- **Cluster Viewer renamed Single Cluster Analysis**, and extended: xy/xz/yz projections with distance
+  rings (new default view), a choice of points (analysis unit, trace-ID medians, localizations), nearby
+  units outside the cluster in grey, a selectable centre, counts per shell from the centre with filled
+  and shell references simulated for the selected cluster, and a within-cluster nearest-neighbour
+  histogram with the de-blink merge distance as its floor. Shape fitting is unchanged and stays
+  optional. Input ids are unchanged, so saved settings still load.
 
 ## 0.7.1 - 2026-11-18
 
