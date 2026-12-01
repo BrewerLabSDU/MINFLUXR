@@ -3,6 +3,15 @@
 Notable changes to MINFLUXR. Versions follow [semantic versioning](https://semver.org);
 while the app is below 1.0 the panel layout and the settings JSON may still change between releases.
 
+## Unreleased
+
+No change to any existing analysis method or result.
+
+- **Fixed: Single Cluster Analysis (formerly Cluster Viewer) stopped with "Can't combine
+  `dataset_tag`"** (and the multiplex merge could stop the same way) when one loaded file was a re-imported CSV whose dataset tag was all
+  digits (read as a number) and another's was not. Tables from different files are now stacked with
+  `bind_rows_loose()`, which turns a column whose type differs between files into text.
+
 ## 0.7.1 - 2026-11-18
 
 Maintenance release: the code was reorganized for testing, and the fixes below came out of

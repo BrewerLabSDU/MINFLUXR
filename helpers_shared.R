@@ -34,6 +34,7 @@
 ##   4. Format normalisation .... canonicalize_minflux_df()
 ##   5. Image overlay ........... make_scale_bar(), apply_background_lut(),
 ##                                auto_align_overlay()
+##   6. Stacking per-file tables . bind_rows_loose()
 ##
 ## WHY A HAND-WRITTEN .npy READER
 ##   Abberior also exports .npy, which is far smaller than JSON. Rather than take
@@ -1560,4 +1561,31 @@ auto_align_overlay <- function(img, df_xy, px_size,
   )
 }
 
-
+# =============================================================================
+# bind_rows_loose() - STACK PER-FILE TABLES WHOSE COLUMN TYPES DISAGREE
+# =============================================================================
+# GOAL: dplyr::bind_rows() for tables from different files. A column that has
+#   different types in different files (e.g. `dataset_tag`, a random 4-character
+#   code that a CSV reader turns into an integer when it happens to be all
+#   digits) is converted to character in every table first, so stacking cannot
+#   fail. Columns whose types agree, and integer/double mixes, are left as they
+#   are (bind_rows already combines those).
+bind_rows_loose <- function(lst) {
+  lst <- Filter(function(d) is.data.frame(d), lst)
+  if (length(lst) < 2L) return(dplyr::bind_rows(lst))
+  cols <- unique(unlist(lapply(lst, names)))
+  for (cn in cols) {
+    # Type family of this column in each table that has it.
+    fam <- unique(unlist(lapply(lst, function(d) {
+      if (!cn %in% names(d)) return(NULL)
+      v <- d[[cn]]
+      if (is.numeric(v)) "num" else class(v)[1]
+    })))
+    if (length(fam) > 1L)                                 # disagreement: use text
+      lst <- lapply(lst, function(d) {
+        if (cn %in% names(d)) d[[cn]] <- as.character(d[[cn]])
+        d
+      })
+  }
+  dplyr::bind_rows(lst)
+}

@@ -265,7 +265,7 @@ mplex_cfg_rv <- reactiveVal(NULL)   # recipe of the last successful build
     if (!length(parts)) {
       showNotification("Selected files contained no data.", type = "error"); return(FALSE)
     }
-    combined <- dplyr::bind_rows(parts)
+    combined <- bind_rows_loose(parts)   # column types may differ between files
 
   } else {
     d <- store[[cfg$tim_file %||% ""]]
