@@ -52,12 +52,14 @@ output$cluster2_knn_plot <- renderPlot({
   pts <- pts[stats::complete.cases(pts), , drop = FALSE]
   validate(need(nrow(pts) >= 3, "Not enough centroids for a kNN-distance plot."))
 
-  k <- max(1L, as.integer(input$minpts2 %||% SMLM_DEFAULTS$minpts2) - 1L)
+  # The values the active file is clustered with (the visible fields; see
+  # 36_cluster2_autodetect.R), which are its own when Auto-detect set them.
+  k <- max(1L, as.integer(input$minpts2_view %||% SMLM_DEFAULTS$minpts2) - 1L)
   k <- min(k, nrow(pts) - 1L)
   dbscan::kNNdistplot(pts, k = k)
   graphics::title(main = sprintf("kNN-distance (k = %d, n = %d centroids)", k, nrow(pts)))
   if (isTRUE(input$cluster2_method == "dbscan")) {
-    e <- suppressWarnings(as.numeric(input$eps2))
+    e <- suppressWarnings(as.numeric(input$eps2_view %||% input$eps2))
     if (length(e) == 1 && is.finite(e)) graphics::abline(h = e, col = "red", lty = 2, lwd = 2)
   }
 })

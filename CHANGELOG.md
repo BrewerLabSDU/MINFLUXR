@@ -7,6 +7,15 @@ while the app is below 1.0 the panel layout and the settings JSON may still chan
 
 No change to any existing analysis method or result.
 
+- **Median Clustering: Auto-detect eps and minPts, per file.** For each file, the calibration of the
+  hotspot panel's Largest focus (the largest eps at which the same number of units placed at random in
+  the field of view is grouped at most 5% of the time, per candidate minPts) and the minPts that finds the
+  most groups bigger than random placement produces. *Apply* gives each file its own eps and minPts; files
+  without their own values keep the shared values. The eps and minPts fields follow the active file: they
+  show the values it is clustered with, and a change applies to that file's own values when it has them,
+  else to the shared ones. Per-file values are saved in the settings file. Validated on simulated
+  clusters in `tests/testthat/test-smlm-cluster2-auto.R`; method in `docs/MINFLUX_analysis_methods.md`
+  §I-A.2b.
 - **Fixed: Single Cluster Analysis (formerly Cluster Viewer) stopped with "Can't combine
   `dataset_tag`"** (and the multiplex merge could stop the same way) when one loaded file was a re-imported CSV whose dataset tag was all
   digits (read as a number) and another's was not. Tables from different files are now stacked with

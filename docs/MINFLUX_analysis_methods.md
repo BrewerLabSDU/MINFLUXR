@@ -171,6 +171,32 @@ sits near 0.6σ.
   each channel is clustered separately and IDs are offset by a running maximum.
 - **eps tuning:** an optional **kNN-distance plot** (sorted distance to the k-th neighbour) exposes the
   density "knee" that `eps2` should sit at. This diagnostic belongs to *this* tier only.
+- **Auto-detect eps and minPts** (`cluster2_autodetect`, `R/smlm_cluster2_auto.R`; DBSCAN only): the
+  calibration of the hotspot panel's Largest focus (§I-A.3b) applied to the Median Clustering units of one
+  file. Random patterns: the file's unit count placed uniformly in the field of view the data covers (the
+  range of the filtered localizations on each axis), 10 per channel, reused for every candidate. For each
+  minPts in {4, 5, 6, 8, 10, 12, 15, 20, 25}, eps is the largest value at which at most 5% of random units
+  are grouped (log-scale bisection to 2%; with several channels the smallest channel eps). The suggestion
+  is the minPts that finds the most real groups bigger than the 95th percentile of the largest random
+  group, the smaller minPts on a tie. The grouping uses the user's other membership refinements, so the
+  calibration sees what the clustering does.
+  - *Why groups beyond chance, and not units grouped.* Every candidate holds random grouping at 5%, but
+    a larger minPts comes with a larger eps, which attaches background to real groups as border points
+    and merges neighbouring groups. On simulated Gaussian clusters in uniform background (5 scenarios,
+    0 to 30 clusters of 12 to 60 members, 300 to 3000 background units), background grouped rose from 5%
+    at minPts 4 to 49% at minPts 25 with every real member recovered throughout, so a units-grouped score
+    always chose the largest minPts. The groups-beyond-chance count chose minPts 4 in every scenario and
+    found 14/15, 16/15, 29/30 and 10/10 groups, and none without clusters.
+  - *Per-file values.* Applied suggestions are stored per file in the `cluster2_per_file` setting (JSON:
+    file, `.dataset_tag`, eps2, minpts2), and `apply_clustering_pipeline` resolves a file's own pair from
+    its tag (`cluster2_params_for`); files without an entry use the shared eps2 / minpts2. The setting is
+    saved with the settings file and matched back to files by name on load. The visible eps and minPts
+    fields show the values the active file is clustered with and edit them where they live: the file's
+    own entry when it has one, else the shared `eps2` / `minpts2` (held in hidden inputs).
+  - ⚠ Per-file values equalise the false-grouping rate, so cluster size and shape are measured at a
+    different eps in each file. For comparisons of size or shape between files, use one shared eps.
+    The uniform null treats units as independent; repeated blinks of one molecule (trace IDs without
+    de-blinking) or several dyes per label make real data look clustered at small scales.
 - **Density field:** `compute_spatial_density()` uses `dbscan::frNN(pts, eps = r)` to count neighbours
   within radius `r` per point (fixed-radius local density used for colouring and the acquisition
   structure/background split).

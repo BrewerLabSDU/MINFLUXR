@@ -607,16 +607,53 @@ smlm_ui <- fluidPage(
                      choices = c("DBSCAN" = "dbscan", "HDBSCAN" = "hdbscan", "OPTICS (Xi)" = "optics"),
                      selected = SMLM_DEFAULTS$cluster2_method, inline = TRUE),
         helpText("DBSCAN: fixed radius (eps). HDBSCAN: adaptive, MinPts only (= min cluster size). OPTICS (Xi): adaptive density, keeps small structures; tuned by Xi."),
+        # The visible eps / minPts fields show the values the ACTIVE file is
+        # clustered with: its own (Auto-detect) values when it has them, else the
+        # shared ones. The shared settings are the hidden eps2 / minpts2 below
+        # (server/smlm/36_cluster2_autodetect.R keeps the two in step).
         conditionalPanel(
           condition = "input.cluster2_method == 'dbscan'",
-          numericInput("eps2", "DBSCAN Epsilon (nm)", value = SMLM_DEFAULTS$eps2, min = 3)
+          numericInput("eps2_view", "DBSCAN Epsilon (nm)", value = SMLM_DEFAULTS$eps2, min = 3)
         ),
         conditionalPanel(
           condition = "input.cluster2_method == 'optics'",
           numericInput("cluster2_xi", "OPTICS Xi (steepness, 0-1; lower = more/smaller clusters)", value = SMLM_DEFAULTS$cluster2_xi, min = 0.001, max = 0.5, step = 0.005)
         ),
-        numericInput("minpts2", "MinPts (all methods)", value = SMLM_DEFAULTS$minpts2, min = 1),
+        numericInput("minpts2_view", "MinPts (all methods)", value = SMLM_DEFAULTS$minpts2, min = 1),
         helpText("Tip: set MinPts near the smallest number of TIDs you'd call a real structure."),
+        # Per-file eps / minPts from Auto-detect, as JSON. Hidden: it is a setting
+        # (saved, restored and part of the cache key), edited only by the buttons.
+        # The shared eps / minPts settings (saved, restored, used by every file
+        # without its own values) are hidden too; the fields above edit them.
+        tags$div(style = "display:none;",
+                 textInput("cluster2_per_file", NULL, value = SMLM_DEFAULTS$cluster2_per_file),
+                 numericInput("eps2", NULL, value = SMLM_DEFAULTS$eps2, min = 3),
+                 numericInput("minpts2", NULL, value = SMLM_DEFAULTS$minpts2, min = 1)),
+        uiOutput("c2auto_note"),
+        conditionalPanel(
+          condition = "input.cluster2_method == 'dbscan'",
+          tags$details(
+            tags$summary(tags$b("Auto-detect eps and minPts")),
+            helpText("Suggests eps and minPts for each file from its own density. For each candidate minPts, eps is the largest at which the same number of units placed at random in the file's field of view would be grouped at most the set fraction of the time. The suggestion is the minPts that finds the most groups bigger than the largest group random placement produces."),
+            .detail("The same calibration as Largest focus in the Hotspots panel. The units are the ones Median Clustering groups: de-blinked molecules, or trace IDs when de-blinking is off. ",
+                    "The field of view is the range of the filtered localizations on each axis. ",
+                    "Each file gets its own values, fitted to its density, so the chance of grouping random units is the same in every file. Cluster sizes and shapes are then measured at a different eps in each file; compare files at one shared eps when size or shape is the question. ",
+                    "Per-file minPts also applies to HDBSCAN and OPTICS; per-file eps only to DBSCAN."),
+            radioButtons("c2auto_scope", NULL,
+                         choices = c("Active file" = "active", "All loaded files" = "all"),
+                         selected = "active", inline = TRUE),
+            numericInput("c2auto_target", "Random units grouped at most (%)", value = 5,
+                         min = 0.1, max = 50, step = 1),
+            actionButton("c2auto_run", "Auto-detect", icon = icon("magic"), class = "btn-sm"),
+            tags$div(style = "margin-top:6px; font-size:0.85em; overflow-x:auto;",
+                     tableOutput("c2auto_table")),
+            actionButton("c2auto_apply", "Apply to these files", class = "btn-sm btn-primary"),
+            tags$details(style = "margin-top:6px;",
+              tags$summary("minPts scan"),
+              selectInput("c2auto_scan_file", NULL, choices = character(0)),
+              tags$div(style = "font-size:0.85em; overflow-x:auto;", tableOutput("c2auto_scan")))
+          )
+        ),
         # -- local-density prefilter (drop scattered background TIDs) --
         checkboxInput("cluster2_prefilter", "Density prefilter (drop sparse background TIDs first)", value = SMLM_DEFAULTS$cluster2_prefilter),
         conditionalPanel(

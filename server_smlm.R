@@ -104,6 +104,7 @@
 ##   33_panel_grid.R                    figure grid
 ##   34_two_colour.R                    panels: two-colour statistics
 ##   35_hollowness.R                    panel: hollow or filled (radial test)
+##   36_cluster2_autodetect.R           Median Clustering: Auto-detect eps / minPts per file
 ##
 ##   The statistics themselves (Ripley L/L12, PCF, KDE co-localization, RoG,
 ##   batch NN, clustering) live in R/smlm_*.R; the parts wire them to inputs

@@ -696,7 +696,8 @@ hollow_null_params <- function(df, ch_df, s, deblink = TRUE) {
            isTRUE(stats::sd(df$z, na.rm = TRUE) > 1e-6)
   n_loc <- stats::median(tabulate(match(ch_df$tid, unique(ch_df$tid))))  # locs per trace
   sig_c <- smlm_loc_precision_nm(ch_df, per_axis = TRUE) / sqrt(max(1, n_loc))
-  c2 <- list(method = s$cluster2_method, eps = s$eps2, minPts = s$minpts2,
+  c2p <- cluster2_params_for(s, df)                              # this file's eps / minPts
+  c2 <- list(method = s$cluster2_method, eps = c2p$eps2, minPts = c2p$minpts2,
              xi = s$cluster2_xi, prefilter = isTRUE(s$cluster2_prefilter),
              prefilter_r = s$cluster2_prefilter_r, prefilter_min = s$cluster2_prefilter_min,
              prune = isTRUE(s$cluster2_prune), prune_tol = s$cluster2_prune_tol,

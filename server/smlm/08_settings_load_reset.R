@@ -346,7 +346,8 @@ restore_settings_plan <- function(plan) {
         shinyWidgets::updateNumericRangeInput(session, id, value = v)
       },
       radio    = updateRadioButtons(session, id, selected = v),
-      select   = updateSelectInput(session, id, selected = v))
+      select   = updateSelectInput(session, id, selected = v),
+      text     = updateTextInput(session, id, value = as.character(v %||% "")))
   }
   invisible(plan)
 }

@@ -121,7 +121,7 @@ test_that("changing any setting changes a settings key", {
   base <- key(list())
   alt  <- list(flag = function(d) !d, num = function(d) if (is.na(d)) 1 else d + 1,
                int = function(d) d + 1L, range = function(d) if (is.null(d)) c(0, 1) else d + 1,
-               choice = function(d) "")
+               choice = function(d) "", text = function(d) paste0(d, "x"))
   for (id in names(SMLM_SETTINGS_SPEC)) {
     sp <- SMLM_SETTINGS_SPEC[[id]]
     v  <- if (sp$type == "choice") {

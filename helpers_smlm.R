@@ -41,6 +41,7 @@
 ##   smlm_support.R       Footprint (support) and labelling-density normalisation
 ##   smlm_hotspots.R      Local density and hotspots
 ##   smlm_hollow.R        Hollow or filled: radial test of Median Clusters
+##   smlm_cluster2_auto.R Median Clustering: per-file eps / minPts, Auto-detect
 ##   smlm_summary.R       Per-file summaries for group comparisons
 ##
 ##   R/smlm_settings.R (settings and display options) is loaded by global.R.
@@ -77,6 +78,7 @@ local({
              "smlm_support.R",
              "smlm_hotspots.R",
              "smlm_hollow.R",
+             "smlm_cluster2_auto.R",
              "smlm_summary.R")
   for (p in parts) source(file.path(here, "R", p), local = .smlm_helpers_env, encoding = "UTF-8")
 })
