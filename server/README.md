@@ -69,7 +69,7 @@ the input ids it reads.
 
 ## Why not Shiny modules with `NS()`
 
-See `docs/architecture_review.md`, section 4.1. In short: the ids are a public
+See `docs/architecture.md`, section 1.1. In short: the ids are a public
 interface here (settings files, JavaScript conditions, plugins), and a renamed id
 cannot be verified without a browser test. The interface block gives each part a
 declared, checked dependency list without renaming anything; turning a part into

@@ -144,7 +144,7 @@ results are in `tests/validation/`.
 | whether a result can be reproduced | the [Reproducibility](docs/user_guide.md#reproducibility) section of the user guide |
 | what changed between versions | [`CHANGELOG.md`](CHANGELOG.md) |
 | where the code for a panel lives, or how to add one | [`server/README.md`](server/README.md), then the header of the part file |
-| how data flows through the app, and the known open problems | [`docs/architecture_review.md`](docs/architecture_review.md) |
+| how the app is built and how data flows through it | [`docs/architecture.md`](docs/architecture.md) |
 | what was taken from other software | [`THIRD-PARTY.md`](THIRD-PARTY.md) |
 | how to report a bug or contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 
@@ -159,7 +159,7 @@ results are in `tests/validation/`.
 | [`docs/sigma_loc_model.md`](docs/sigma_loc_model.md) | The tracking localization-precision model: derivation and immobile-sample calibration |
 | [`THIRD-PARTY.md`](THIRD-PARTY.md) | External work this builds on, what was taken and what was changed |
 | [`server/README.md`](server/README.md) | How the server code is laid out: one part file per panel under `server/<tab>/`, computation in `R/` |
-| [`docs/architecture_review.md`](docs/architecture_review.md) | Data flow from file load to every panel, the reactive structure, known problems and open questions |
+| [`docs/architecture.md`](docs/architecture.md) | Code layout, data flow from file load to every panel, reactive structure, settings and tests |
 | File headers in `helpers_*.R`, `server_*.R`, `server/<tab>/*.R`, `R/*.R` | Each file opens with what it holds; each server part lists what it defines for and reads from the other parts |
 
 ---

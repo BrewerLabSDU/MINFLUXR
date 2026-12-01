@@ -8,9 +8,9 @@
 ##   what. This script parses a server function and lists every top-level
 ##   statement in its body (reactive, reactiveVal, function, output, observer)
 ##   with its line span, the closure-level names it reads, the input ids it
-##   reads, and the section banner it sits under. It is the source of the
-##   dependency tables in docs/architecture_review.md and the tool used to plan
-##   and check the split into panel files.
+##   reads, and the section banner it sits under. It locates code by name
+##   (see docs/architecture.md) and writes the interface blocks of the
+##   server part files.
 ##
 ## USE
 ##   Rscript tools/server_map.R                 # maps the three server closures

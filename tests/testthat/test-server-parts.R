@@ -57,7 +57,7 @@ test_that("the three tabs share no server-level name", {
   map <- .server_map_env()
   nm <- lapply(names(map$SERVER_CLOSURES), function(tab) attr(map$server_statement_map(tab), "defined"))
   # plot_trigger exists in both the SMLM and the tracking tab, as separate objects
-  # with different meanings (docs/architecture_review.md, 2.3 item 6).
+  # with different meanings (docs/architecture.md, section 6).
   expect_identical(intersect(nm[[1]], nm[[2]]), "plot_trigger")
   expect_identical(intersect(nm[[1]], nm[[3]]), character(0))
   expect_identical(intersect(nm[[2]], nm[[3]]), character(0))
