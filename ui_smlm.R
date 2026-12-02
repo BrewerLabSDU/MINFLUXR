@@ -2314,6 +2314,7 @@ smlm_ui <- fluidPage(
                                    "Geometric median" = "geomed"),
                        selected = "sphere", inline = TRUE),
           checkboxInput("viewer_show_centres", "Show centre markers", value = TRUE),
+          checkboxInput("viewer_show_rings", "Show distance rings", value = TRUE),
           numericInput("viewer_bin_nm", "Radial bin width (nm)", value = 20, min = 1, step = 5),
           checkboxInput("viewer_refs", "Compare with filled and shell references", value = TRUE),
           conditionalPanel(

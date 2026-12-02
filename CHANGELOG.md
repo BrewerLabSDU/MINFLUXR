@@ -7,6 +7,12 @@ while the app is below 1.0 the panel layout and the settings JSON may still chan
 
 No change to any existing analysis method or result.
 
+- **Single Cluster Analysis:** with shape fitting on, the fitted shape's centre is shown as a marker in
+  every view (hidden with the other centre markers, or by its legend entry). In the counts-per-shell
+  plot, each reference is drawn as its average count, a flat step over each bin, with the range of 95%
+  of the simulated clusters as a whisker at the bin centre; one legend entry hides both. The 3D view's
+  legend sits below the plot. A "Show distance rings" checkbox hides the dashed rings in the
+  projection and PCA views.
 - **Median Clustering: Auto-detect eps and minPts, per file.** For each file, the calibration of the
   hotspot panel's Largest focus (the largest eps at which the same number of units placed at random in
   the field of view is grouped at most 5% of the time, per candidate minPts) and the minPts that finds the

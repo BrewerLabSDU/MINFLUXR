@@ -567,7 +567,10 @@ localizations, with nearby units outside the cluster in grey. Below the view: co
 centre (§I-A.7b, single-cluster histogram) and the within-cluster nearest-neighbour histogram of the
 analysis unit, with the de-blink merge distance marked as the floor below which two molecules cannot
 be resolved. The centre is selectable (sphere fit, centroid, geometric median); the references follow
-the chosen centre. Optional shape fitting:
+the chosen centre. With shape fitting on, the drawn fit's centre is shown as an extra marker. It is not
+offered as the radial centre: the references need the same centre estimator on every simulated object,
+and the ellipsoid and helix fits take seconds per object, while the ring, arc and helix centres place
+the members at about one radius by construction. Optional shape fitting:
 - **Dictionary:** sphere, ellipsoid, helix, ring, arc. Each is fit by **orthogonal-distance MLE**
   (minimise Σ of squared point-to-surface distances). The ellipsoid projection solves the exact
   nearest-point KKT condition by vectorised Newton iteration in the PCA frame

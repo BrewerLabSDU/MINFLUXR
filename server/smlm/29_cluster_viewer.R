@@ -376,6 +376,24 @@ viewer_radial <- reactive({
 
 .centre_labels <- c(sphere = "Sphere-fit centre", mean = "Centroid", geomed = "Geometric median")
 
+# GOAL: the centre of the shape fit drawn as the overlay (the best by the chosen
+#   ranking, or the shape picked in "Fit overlay"), as a 1 x 3 matrix with the
+#   shape's name; NULL when shape fitting is off or no overlay is drawn. Shown
+#   as a marker only: the radial analysis keeps the Centre control's centre,
+#   because its references need the same centre estimator on every simulated
+#   object, which these fits are too slow for.
+.viewer_fit_centre <- function() {
+  vf <- tryCatch(viewer_fit(), error = function(e) NULL)
+  if (is.null(vf)) return(NULL)
+  sel   <- input$viewer_fit_shape %||% "best"
+  shape <- if (identical(sel, "none")) NA_character_ else if (identical(sel, "best")) vf$best else sel
+  if (is.na(shape)) return(NULL)
+  f <- vf$fits[[shape]]
+  if (is.null(f) || length(f$center) < 3 || !all(is.finite(f$center[1:3]))) return(NULL)
+  list(centre = matrix(as.numeric(f$center[1:3]), nrow = 1),
+       label = sprintf("Fit centre (%s)", shape))
+}
+
 # GOAL: centre markers for a 2D view in centre-relative coordinates: the chosen
 #   centre as a large black cross at (0, 0), the other two as small open grey
 #   markers, so switching the Centre control visibly moves the points. The
@@ -384,6 +402,13 @@ viewer_radial <- reactive({
   if (!isTRUE(input$viewer_show_centres %||% TRUE)) return(f)
   others <- setdiff(rownames(rr$centres), rr$centre_method)
   op <- P(rr$centres[others, , drop = FALSE])
+  fc <- .viewer_fit_centre()                        # the shape fit's centre, when fitting is on
+  if (!is.null(fc)) {
+    fp <- P(fc$centre)
+    f <- f %>% plotly::add_markers(x = fp[, 1], y = fp[, 2], name = fc$label,
+      text = fc$label, hoverinfo = "text", legendgroup = "fc", showlegend = show_legend,
+      marker = list(symbol = "diamond-open", size = 11, color = .vc$fit, line = list(width = 2)))
+  }
   f %>%
     plotly::add_markers(x = op[, 1], y = op[, 2], name = "Other centres",
                         text = .centre_labels[others], hoverinfo = "text",
@@ -436,7 +461,10 @@ output$viewer_stats <- renderUI({
 })
 
 # GOAL: counts per shell from the centre, in nm, with the matched references.
-output$viewer_radial_plot <- renderPlotly({
+output$viewer_radial_plot <- renderPlotly(build_viewer_radial_fig())
+
+# GOAL: the figure behind viewer_radial_plot (a function, so tests can inspect it).
+build_viewer_radial_fig <- function() {
   rr <- viewer_radial()
   bw <- max(1, as.numeric(input$viewer_bin_nm %||% 20))
   unit_lbl <- if (identical(viewer_current()$unit, "cluster")) "de-blinked molecules" else "trace IDs"
@@ -447,27 +475,55 @@ output$viewer_radial_plot <- renderPlotly({
   top <- max(c(rr$r_nm, if (length(ns)) unlist(ns) * rms,
                if (length(nb)) stats::quantile(unlist(nb) * rms, 0.99)), na.rm = TRUE)
   hh <- hollow_radial_hist(rr$r_nm, nb, ns, rms, seq(0, ceiling(top / bw) * bw + bw, by = bw))
+  # Each reference is the expected count IN THE SAME BIN as a bar, so it is drawn
+  # as a flat step from the bin's left edge to its right edge: x runs edge, edge
+  # per bin and y repeats each bin's value twice. (A line shape on the bin
+  # mid-points stepped half-way between bins, cut the first and last bins in
+  # half, and filled the bands as one smoothed shape that did not match the bars.)
+  sx   <- as.vector(rbind(hh$mid - bw / 2, hh$mid + bw / 2))
+  step <- function(v) rep(v, each = 2)
+  refs_on <- list(
+    if (length(nb)) list(lo = hh$ball_lo, mid = hh$ball_mean, hi = hh$ball_hi, grp = "ball",
+                         col = "rgb(31,119,180)",
+                         name = "Filled, expected"),
+    if (length(ns)) list(lo = hh$shell_lo, mid = hh$shell_mean, hi = hh$shell_hi, grp = "shell",
+                         col = "rgb(90,90,90)",
+                         name = "Thin shell, expected"))
+  refs_on <- Filter(Negate(is.null), refs_on)
   fig <- plotly::plot_ly() %>%
     plotly::add_bars(x = hh$mid, y = hh$obs, width = bw * 0.92, name = "This cluster",
                      marker = list(color = .vc$member, opacity = 0.8),
                      hovertemplate = "%{x:.0f} nm: %{y}<extra></extra>")
-  band <- function(fig, lo, mid, hi, col, fill, name) fig %>%
-    plotly::add_ribbons(x = hh$mid, ymin = lo, ymax = hi, name = paste(name, "95%"),
-                        fillcolor = fill, line = list(width = 0, shape = "hvh"),
-                        hoverinfo = "skip", showlegend = FALSE) %>%
-    plotly::add_lines(x = hh$mid, y = mid, name = name,
-                      line = list(color = col, dash = "dash", width = 1.5, shape = "hvh"))
-  if (length(nb)) fig <- band(fig, hh$ball_lo, hh$ball_mean, hh$ball_hi, "rgb(31,119,180)",
-                              "rgba(31,119,180,0.15)", "Filled, expected")
-  if (length(ns)) fig <- band(fig, hh$shell_lo, hh$shell_mean, hh$shell_hi, "rgb(90,90,90)",
-                              "rgba(90,90,90,0.12)", "Thin shell, expected")
+  # The dashed step is the AVERAGE count of the simulated clusters in each bin.
+  # Their 95% range is drawn as a whisker at the bin centre (filled slightly left,
+  # shell slightly right): drawn as a shaded box it started at 0 for small counts
+  # and read as a second set of bars. A whisker shares its line's legend entry,
+  # so one click hides both.
+  off <- c(ball = -0.18, shell = 0.18) * bw
+  for (r in refs_on) {
+    fig <- fig %>% plotly::add_lines(x = sx, y = step(r$mid), name = r$name, legendgroup = r$grp,
+      line = list(color = r$col, dash = "dash", width = 1.5),
+      hovertemplate = paste0(r$name, ", average: %{y:.1f}<extra></extra>"))
+    k <- which(r$hi > 0)                              # bins where the reference expects anything
+    if (length(k))
+      fig <- fig %>% plotly::add_trace(type = "scatter", mode = "markers",
+        x = hh$mid[k] + off[[r$grp]], y = r$mid[k], name = paste(r$name, "95% range"),
+        legendgroup = r$grp, showlegend = FALSE,
+        marker = list(color = r$col, size = 4),
+        error_y = list(type = "data", symmetric = FALSE, array = r$hi[k] - r$mid[k],
+                       arrayminus = r$mid[k] - r$lo[k], color = r$col, thickness = 1.2, width = 3),
+        customdata = sprintf("%.0f to %.0f", r$lo[k], r$hi[k]),
+        hovertemplate = paste0(r$name, ", 95% of simulated clusters: %{customdata}<extra></extra>"))
+  }
   fig %>% plotly::layout(
-    title = list(text = sprintf("Counts per %g nm shell", bw), font = list(size = 12)),
+    title = list(text = if (length(refs_on))
+                   sprintf("Counts per %g nm shell (dashed: simulated average; whiskers: 95%% range)", bw)
+                 else sprintf("Counts per %g nm shell", bw), font = list(size = 12)),
     xaxis = list(title = "Distance from cluster centre (nm)", rangemode = "tozero"),
     yaxis = list(title = paste0("Members (", unit_lbl, ")"), rangemode = "tozero"),
     bargap = 0, legend = list(orientation = "h", y = -0.3),
     margin = list(t = 40), paper_bgcolor = "white", plot_bgcolor = "white")
-})
+}
 
 # GOAL: nearest-neighbour distances between the members of this cluster, with
 #   the de-blink merge distance as the floor no two molecules can sit below.
@@ -513,11 +569,14 @@ build_viewer_proj_fig <- function(cur) {
   rel <- function(P) if (is.null(P)) NULL else sweep(P, 2, ctr)   # centre-relative
   main <- rel(pts$main); faint <- rel(pts$faint)
   nbm  <- if (isTRUE(input$viewer_neighbours)) rel(cur$nb) else NULL
-  cen  <- rel(rr$centres)
+  cen  <- rel(rbind(rr$centres, .viewer_fit_centre()$centre))   # every centre stays in view
   bw   <- max(1, as.numeric(input$viewer_bin_nm %||% 20))
   rg   <- .viewer_ring_radii(rr$r_nm, bw)
-  rings <- rg$radii
-  half <- max(abs(rbind(main, faint, nbm, cen)), rings) * 1.08   # common half-width
+  rings_shown <- isTRUE(input$viewer_show_rings %||% TRUE)
+  rings <- if (rings_shown) rg$radii else numeric(0)
+  # The half-width includes the rings even when they are hidden, so toggling
+  # them does not change the zoom.
+  half <- max(abs(rbind(main, faint, nbm, cen)), rg$radii) * 1.08   # common half-width
   pairs <- list(list(1L, 2L, "x (nm)", "y (nm)", "xy"), list(1L, 3L, "x (nm)", "z (nm)", "xz"),
                 list(2L, 3L, "y (nm)", "z (nm)", "yz"))
   # Rings, ranges and titles go on EACH PANEL before subplot(): subplot()
@@ -557,10 +616,12 @@ build_viewer_proj_fig <- function(cur) {
     xaxis  = list(scaleanchor = "y",  scaleratio = 1),
     xaxis2 = list(scaleanchor = "y2", scaleratio = 1),
     xaxis3 = list(scaleanchor = "y3", scaleratio = 1),
-    title  = list(text = sprintf("Centred on the %s. Dashed rings every %g nm (%s)",
-                                 tolower(.centre_labels[[rr$centre_method]]), rg$step,
-                                 if (rg$bins == 1) "one radial bin"
-                                 else sprintf("%d radial bins", as.integer(rg$bins))),
+    title  = list(text = if (rings_shown)
+                    sprintf("Centred on the %s. Dashed rings every %g nm (%s)",
+                            tolower(.centre_labels[[rr$centre_method]]), rg$step,
+                            if (rg$bins == 1) "one radial bin"
+                            else sprintf("%d radial bins", as.integer(rg$bins)))
+                  else sprintf("Centred on the %s", tolower(.centre_labels[[rr$centre_method]])),
                   font = list(size = 11, color = "#555"), x = 0, xanchor = "left"),
     legend = list(orientation = "h", y = -0.25),
     margin = list(t = 40, b = 70),
@@ -628,7 +689,8 @@ output$viewer_plot <- renderPlotly({
           line = list(color = fit_col, width = 3), name = paste("Fit:", shape)) }
     }
     fig <- .viewer_centre_markers(fig, rr, function(P) proj(P)[, 1:2, drop = FALSE])
-    rings <- lapply(rg$radii, function(rad) list(
+    rings_shown <- isTRUE(input$viewer_show_rings %||% TRUE)
+    rings <- if (!rings_shown) list() else lapply(rg$radii, function(rad) list(
       type = "circle", xref = "x", yref = "y", x0 = -rad, x1 = rad, y0 = -rad, y1 = rad,
       line = list(color = .vc$ring, dash = "dash", width = 1)))
     fig %>% plotly::layout(
@@ -636,8 +698,10 @@ output$viewer_plot <- renderPlotly({
                     zeroline = FALSE),
       yaxis  = list(title = "PC2 from centre (nm)", zeroline = FALSE),
       shapes = rings,
-      title  = list(text = sprintf("Centred on the %s. Dashed rings every %g nm",
-                                   tolower(.centre_labels[[rr$centre_method]]), rg$step),
+      title  = list(text = if (rings_shown)
+                      sprintf("Centred on the %s. Dashed rings every %g nm",
+                              tolower(.centre_labels[[rr$centre_method]]), rg$step)
+                    else sprintf("Centred on the %s", tolower(.centre_labels[[rr$centre_method]])),
                     font = list(size = 11, color = "#555"), x = 0, xanchor = "left"),
       legend = list(orientation = "h"))
   } else {
@@ -665,6 +729,11 @@ output$viewer_plot <- renderPlotly({
       plotly::add_trace(x = rr$centre[1], y = rr$centre[2], z = rr$centre[3],
         type = "scatter3d", mode = "markers", name = .centre_labels[[rr$centre_method]],
         marker = list(symbol = "diamond", size = 7, color = "black"))
+    fc <- if (isTRUE(input$viewer_show_centres %||% TRUE)) .viewer_fit_centre() else NULL
+    if (!is.null(fc))
+      fig <- fig %>% plotly::add_trace(x = fc$centre[1], y = fc$centre[2], z = fc$centre[3],
+        type = "scatter3d", mode = "markers", name = fc$label,
+        marker = list(symbol = "diamond-open", size = 7, color = .vc$fit))
     if (!is.null(f) && is_curve) {
       cp <- .viewer_curve_points(f, shape)
       if (!is.null(cp))
@@ -685,7 +754,11 @@ output$viewer_plot <- renderPlotly({
       scene = list(xaxis = list(title = "x (nm)"),
                    yaxis = list(title = "y (nm)"),
                    zaxis = list(title = "z (nm)"),
-                   aspectmode = "data"),
-      legend = list(orientation = "h"))
+                   aspectmode = "data",
+                   domain = list(x = c(0, 1), y = c(0.12, 1))),   # room for the legend below
+      # A horizontal legend without a position sits over a 3D scene; anchor it
+      # under the scene instead.
+      legend = list(orientation = "h", x = 0.5, xanchor = "center", y = 0.08, yanchor = "top"),
+      margin = list(b = 10))
   }
 })
