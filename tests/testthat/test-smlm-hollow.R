@@ -162,6 +162,11 @@ test_that("the Hollow or Filled panel runs in the server", {
     expect_equal(pf$x$layout$xaxis$range[1], -pf$x$layout$xaxis$range[2])
     cc <- Filter(function(t) identical(t$name, "Sphere-fit centre"), pf$x$data)
     expect_equal(c(cc[[1]]$x, cc[[1]]$y), c(0, 0))           # chosen centre at the origin
+    session$setInputs(viewer_show_rings = FALSE)              # rings can be hidden...
+    pr <- plotly::plotly_build(build_viewer_proj_fig(viewer_current()))
+    expect_length(pr$x$layout$shapes, 0L)
+    expect_equal(pr$x$layout$xaxis$range, pf$x$layout$xaxis$range)   # ...without changing the zoom
+    session$setInputs(viewer_show_rings = TRUE)
     session$setInputs(viewer_show_centres = FALSE)            # markers can be hidden
     ph <- plotly::plotly_build(build_viewer_proj_fig(viewer_current()))
     expect_false(any(vapply(ph$x$data, function(t) identical(t$name, "Sphere-fit centre") ||
@@ -184,6 +189,27 @@ test_that("the Hollow or Filled panel runs in the server", {
       expect_equal(viewer_radial()$centre, unname(viewer_radial()$centres[ce, ]))
       session$setInputs(viewer_mode = "pca"); expect_true(nzchar(output$viewer_plot))
     }
+    # References are flat steps over whole bins: x runs bin edge to bin edge.
+    session$setInputs(viewer_centre = "sphere", viewer_bin_nm = 20)
+    rp <- plotly::plotly_build(build_viewer_radial_fig())
+    ln <- Filter(function(t) identical(t$name, "Filled, expected"), rp$x$data)[[1]]
+    expect_equal(ln$x[1] %% 20, 0)                            # starts on a bin edge
+    expect_equal(diff(ln$x[1:2]), 20)                         # one flat step per bin
+    expect_equal(ln$y[1], ln$y[2])
+    wk <- Filter(function(t) identical(t$name, "Filled, expected 95% range"), rp$x$data)[[1]]
+    expect_true(all(wk$error_y$array >= 0) && all(wk$error_y$arrayminus >= 0))  # whiskers span the line
+    expect_false(any(vapply(rp$x$data, function(t) identical(t$fill, "toself"), TRUE)))  # no boxes
+    # Shape fitting adds the fit's centre as a marker; the checkbox hides it.
+    session$setInputs(viewer_enable_fit = TRUE, viewer_fit_shape = "sphere",
+                      viewer_rank = "aicc", viewer_weight_eco = FALSE, viewer_mode = "proj")
+    fc <- .viewer_fit_centre()
+    expect_false(is.null(fc))
+    pf2 <- plotly::plotly_build(build_viewer_proj_fig(viewer_current()))
+    expect_true(any(vapply(pf2$x$data, function(t) identical(t$name, fc$label), TRUE)))
+    session$setInputs(viewer_show_centres = FALSE)
+    pf3 <- plotly::plotly_build(build_viewer_proj_fig(viewer_current()))
+    expect_false(any(vapply(pf3$x$data, function(t) identical(t$name, fc$label), TRUE)))
+    session$setInputs(viewer_show_centres = TRUE, viewer_enable_fit = FALSE)
     session$setInputs(viewer_next = 1)                        # stepping keeps working
     expect_equal(viewer_current()$idx, 2L)
   })
